@@ -1,9 +1,10 @@
-import { type CSSProperties, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { type CSSProperties, Suspense, useEffect, useRef, useState } from "react";
 import { type Landmark, placeIdOf } from "../alive/places";
 import { KIND_NAMES, metres, OWN, say, type Sight, type SightKind, SIGHTS, sightOf, spotOf, stroll, type Trail, TRAILS } from "../alive/sights";
 import { alive, useAlive } from "../alive/state";
 import { distance } from "../format";
 import { t, useLang } from "../i18n";
+import { later } from "../later";
 import { headTo, me } from "../me";
 import { go, href } from "../route";
 import { inOrder } from "../engine/tour";
@@ -11,7 +12,7 @@ import { MOST, picks, usePicks } from "../tour/picks";
 import { SkyHead } from "./SkyHead";
 import { Icon } from "./ui";
 
-const Day = lazy(() => import("../tour/Day").then((m) => ({ default: m.Day })));
+const day = later(() => import("../tour/Day").then((m) => m.Day));
 
 const useNight = () => {
   const [night, setNight] = useState(document.documentElement.dataset.light === "night");
@@ -124,6 +125,7 @@ const build = (ids: string[]) => {
 export function ExplorePanel() {
   useLang();
   const chosen = usePicks();
+  useEffect(day.warm, []);
   const [picking, setPicking] = useState(false);
   const [kind, setKind] = useState<SightKind | null>(null);
   const shown = kind ? SIGHTS.filter((s) => s.kind === kind) : SIGHTS;
@@ -237,7 +239,7 @@ export function TrailPanel({ trail, onFly }: { trail: Trail; onFly: () => void }
       </header>
       {trail.id.startsWith(OWN) ? (
         <Suspense fallback={<p className="hint pad">{t("Gün hesaplanıyor…")}</p>}>
-          <Day ids={trail.stops} />
+          <day.Screen ids={trail.stops} />
         </Suspense>
       ) : (
       <ol className="trail" style={tint(trail)}>

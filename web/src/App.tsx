@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useBack } from "./back";
 import {
   type Index,
@@ -37,6 +37,7 @@ import { TimeDock } from "./components/TimeDock";
 import { Icon, Notice } from "./components/ui";
 import { searchNames, useClock } from "./format";
 import { t, useLang } from "./i18n";
+import { later } from "./later";
 import { useLayout } from "./layout";
 import { MapController } from "./map/MapController";
 import type { VoyageStep } from "./map/voyage";
@@ -58,7 +59,7 @@ import { journeyKey, startedTrip, stopTrip } from "./guide/trip";
 import type { Around, Journey, LatLon, LineDetail, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
 
 /** Yeni ekranların kodu ilk açılışta inmez, kullanılınca iner. */
-const Guide = lazy(() => import("./guide/Guide").then((m) => ({ default: m.Guide })));
+const guide = later(() => import("./guide/Guide").then((m) => m.Guide));
 
 type Loaded<T> = { key: string; value: T | null; error: "missing" | "failed" | null };
 
@@ -214,6 +215,10 @@ export function App() {
     },
   );
   const { panel } = sheet;
+  // Yolculuk bulununca takip ekranı da iner: yola çıkıldığında internet olmayabilir.
+  useEffect(() => {
+    if (plan.value?.journeys.length) guide.warm();
+  }, [plan.value]);
   useEffect(() => {
     setEditing(false);
     setMood(null);
@@ -717,7 +722,7 @@ export function App() {
       {!phone && cat}
       {going && (
         <Suspense fallback={null}>
-          <Guide
+          <guide.Screen
             going={going}
             ask={{ service, groups, prefer, stepfree }}
             map={map}

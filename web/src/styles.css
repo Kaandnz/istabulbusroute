@@ -4363,3 +4363,27 @@ button.primary.wide .icon {
 p.day-hop {
   min-height: 34px;
 }
+.missing {
+  position: fixed;
+  z-index: 30;
+  left: 14px;
+  right: 14px;
+  bottom: calc(var(--safe-b, 0px) + 14px);
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 10px 34px #0000004d;
+}
+.missing .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  border-radius: 13px;
+  background: var(--bus);
+  color: var(--on-bus);
+  font-weight: 600;
+}
