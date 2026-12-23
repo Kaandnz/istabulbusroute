@@ -3712,8 +3712,21 @@ small {
     animation: none;
   }
 }
-/* Açılışta alt kenar boştur; kaynak yazısı köşesine iner. */
+/* Açılışta alt kenar boştur; kaynak yazısı köşesine iner ve kamera durunca görünür. */
 :root[data-acilis] .maplibregl-ctrl-bottom-right {
-  right: 0 !important;
   bottom: 0 !important;
+}
+:root[data-layout="wide"][data-acilis] .maplibregl-ctrl-bottom-right {
+  right: 0 !important;
+}
+.maplibregl-ctrl-bottom-right {
+  transition: opacity 0.6s;
+}
+:root:is([data-acilis="bekliyor"], [data-acilis="oynuyor"]) .maplibregl-ctrl-bottom-right {
+  opacity: 0;
+}
+/* Yolculukta uç işaretleri kedinin önüne geçmesin. */
+:root[data-cinema="true"] .map-end-wrap,
+:root:has(.arrived) .map-end-wrap {
+  opacity: 0;
 }

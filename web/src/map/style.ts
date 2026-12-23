@@ -192,9 +192,10 @@ export function buildStyle(k: number): StyleSpecification {
       type: "fill",
       source: SOURCE,
       "source-layer": "building",
+      // 3D binaların erişmediği uzak mahalleler boş arazi gibi durmasın.
       minzoom: 13,
-      maxzoom: 14.5,
-      paint: { "fill-opacity": linear(13, 0, 13.8, 0.8) },
+      maxzoom: 16.5,
+      paint: { "fill-opacity": linear(13, 0, 13.8, 0.8), "fill-antialias": false },
     },
     ...ROADS.map((r) =>
       road(`road-${r.id}-casing`, {

@@ -60,14 +60,14 @@ export class Weather {
       vec2 at = vec2(seed.x + pan.x * near, seed.y + pan.y * near - time * (1.25 + near * 0.8));
       at.x += at.y * (0.12 + wind * 0.18);
       at = fract(at) * 1.16 - 0.08;
-      vec2 px = vec2(0.75 * near, (11.0 + 13.0 * near));
+      vec2 px = vec2(0.5 * near, (13.0 + 17.0 * near));
       vec2 offset = vec2(position.x * px.x + position.y * px.y * (0.12 + wind * 0.18), position.y * px.y);
       gl_Position = vec4((at + offset / size) * 2.0 - 1.0, 0.0, 1.0);
       vA = step(seed.w, amount) * (0.25 + 0.4 * seed.z);
     }`,
     `void main() {
-      vec3 c = mix(vec3(0.24, 0.42, 0.54), vec3(0.68, 0.84, 0.95), night);
-      gl_FragColor = vec4(c, vA * smoothstep(-1.0, 0.7, vUv.y) * (1.0 - abs(vUv.x)) * mix(1.25, 0.95, night));
+      vec3 c = mix(vec3(0.93, 0.96, 0.98), vec3(0.72, 0.84, 0.95), night);
+      gl_FragColor = vec4(c, vA * smoothstep(-1.0, 0.7, vUv.y) * (1.0 - abs(vUv.x)) * mix(1.15, 0.85, night));
     }`,
   );
   private snow = particles(

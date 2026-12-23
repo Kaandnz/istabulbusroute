@@ -4,7 +4,7 @@
  */
 import { skyTone } from "../alive/skytone";
 import { daylight } from "../map/sun";
-import { isFront, lastTurn, type OpeningPlan } from "./plan";
+import { HORIZON, isFront, lastTurn, type OpeningPlan, sunSpot } from "./plan";
 import { SKYLINE } from "./skyline";
 
 const parts = Object.fromEntries(
@@ -40,21 +40,41 @@ const blend = (a: string, b: number[], k: number) => `rgb(${hex(a).map((v, i) =>
 /** Bir anın bütün katmanları: gök, güneş ya da ay, siluet ve denizdeki yansıması. */
 function scene(t: number, name: string): string {
   const tone = skyTone(t);
+  // Geri sarılan karede güneş, 3D sahnenin güneşiyle aynı yerdedir.
+  const sun = name === "once" ? sunSpot(t, innerWidth, innerHeight) : { x: tone.disc.x, y: HORIZON * tone.disc.y };
   const land = blend(tone.horizon, tone.night ? [6, 13, 26] : [44, 38, 66], tone.night ? 0.86 : 0.78);
   const sea = blend(tone.horizon, tone.night ? [5, 22, 40] : [70, 130, 156], tone.night ? 0.72 : 0.5);
   const deep = blend(tone.horizon, tone.night ? [3, 14, 28] : [44, 100, 130], 0.86);
-  const path = `<svg viewBox="0 0 384 62" preserveAspectRatio="xMidYMax slice"><path d="${SKYLINE}"/></svg>`;
-  return `<div class="an ${name}" style="--z:${tone.zenith};--h:${tone.horizon};--l:${land};--s:${sea};--d:${deep};--x:${tone.disc.x * 100}%;--y:${(tone.disc.y * 100).toFixed(1)}%" ${tone.night ? "data-gece" : ""}>
-<i class="gok"></i><i class="gunes"></i>${path}<i class="su"></i><div class="ayna">${path}</div>${tone.night ? LIGHTS : ""}</div>`;
+  const path = `<svg viewBox="0 0 384 62" preserveAspectRatio="xMidYMax slice">${SKYLINE.map((d) => `<path d="${d}"/>`).join("")}${tone.night ? LIGHTS : ""}</svg>`;
+  return `<div class="an ${name}" style="--z:${tone.zenith};--h:${tone.horizon};--l:${land};--s:${sea};--d:${deep};--x:${(sun.x * 100).toFixed(1)}%;--y:${(sun.y * 100).toFixed(1)}%;--ufuk:${(HORIZON * 100).toFixed(2)}%" ${tone.night ? "data-gece" : ""}>
+<i class="gok"></i><i class="gunes"></i>${path}<i class="su"></i><div class="ayna">${path}</div></div>`;
 }
-/** Siluetin dibinde yanan pencereler. */
-const LIGHTS = `<div class="isik">${Array.from({ length: 34 }, (_, i) => {
-  const at = (i * 61.8) % 100;
-  return `<b style="left:${at.toFixed(1)}%;bottom:${(2 + ((i * 37) % 17) * 0.55).toFixed(1)}%;animation-delay:${((i * 0.41) % 3).toFixed(2)}s"></b>`;
-}).join("")}</div>`;
+/** Siluetin dibinde yanan pencereler; yalnız karanın üstünde. */
+const LIGHTS = Array.from({ length: 40 }, (_, i) => `<circle cx="${(6 + ((i * 61.8) % 190)).toFixed(1)}" cy="${(54 + ((i * 37) % 17) * 0.4).toFixed(1)}" r=".55" style="animation-delay:${((i * 0.41) % 3).toFixed(2)}s"/>`).join("");
 
 const box = document.createElement("div");
 box.id = "acilis";
 box.setAttribute("aria-hidden", "true");
 box.innerHTML = scene(now, "simdi") + (plan.kind === "full" && Math.abs(plan.from - now) > 1500 ? scene(plan.from, "once") : "");
 document.body.prepend(box);
+
+/** Saat: önce geri sarılır, sonra çekimle birlikte bugüne akar. Göğün neden değiştiğini tek başına anlatır. */
+if (plan.kind === "full") {
+  const clock = document.createElement("time");
+  clock.id = "acilis-saat";
+  clock.setAttribute("aria-hidden", "true");
+  document.body.append(clock);
+  const back = (plan.now - plan.from + 86400) % 86400;
+  const show = (t: number) => {
+    const m = Math.floor((((t % 86400) + 86400) % 86400) / 60);
+    clock.textContent = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  };
+  show(now);
+  const step = () => {
+    if (clock.dataset.akiyor) return;
+    const k = Math.min(1, Math.max(0, (performance.now() - plan.begun - 250) / 1100));
+    show(now - back * k * k * (3 - 2 * k));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}

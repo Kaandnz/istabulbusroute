@@ -20,6 +20,7 @@ import {
   Sphere,
   Vector2,
   Vector3,
+  Vector4,
 } from "three";
 import { Kit } from "../kit";
 import type { Light } from "../light";
@@ -178,6 +179,7 @@ export class City {
     uNight: u(0), uLit: u(0), uSnow: u(0), uTime: u(0), uWind: u(0), uMpp: u(1), uGrow: u(0), uReach: u(2600),
     uCenter: u(new Vector2()), uShift: u(new Vector2()), uShadow: u(0.2), uLamp: u(0), uSize: u(8),
     uMoon: u(vec()), uMoonlight: u(0),
+    uGloom: u(0), uGolden: u(0), uHaze: u(0), uHole: u(new Vector4()),
     uWater: u(vec()), uEye: u(vec()), uGlint: u(1), uWide: u(60), uNear: u(1000), uTilt: u(0),
   }; // prettier-ignore
   private building: ShaderMaterial;
@@ -208,6 +210,10 @@ export class City {
   private at: [number, number] = [0, 0];
   private gliding = false;
   private placed = false;
+  /** Önü açılacak yer: x, y, yarıçap, güç. */
+  get hole(): Vector4 {
+    return this.uniforms.uHole.value;
+  }
   get eye(): Vector3 {
     return this.uniforms.uEye.value;
   }
@@ -394,6 +400,9 @@ export class City {
     put(U.uFog, fog);
     U.uMoon.value.copy(light.moon);
     U.uMoonlight.value = light.moonlight;
+    U.uGloom.value = light.gloom;
+    U.uGolden.value = clamp(1 - Math.abs(light.altitude - 3) / 7) * (1 - light.gloom);
+    U.uHaze.value = smooth(40, 62, f.pitch) * 0.9;
     U.uNight.value = f.night;
     U.uLit.value = light.lit;
     U.uSnow.value = snow;

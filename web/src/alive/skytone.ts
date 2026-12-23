@@ -8,8 +8,8 @@ export const SKY_KEYS: [number, string, string, string, string, string, number, 
   [-3, "#bd8088", "#8f88a4", "#2b3a68", "#d98a72", "#a2587a", 0.2, 0.1],
   [0.5, "#ffa76c", "#c3b2bc", "#5272a8", "#ffb070", "#ff8a5a", 0.2, 0.26],
   [5, "#ffc893", "#d6cbc8", "#6c9fd0", "#ffd9a4", "#ffb070", 0.17, 0.3],
-  [13, "#ffe6c4", "#d2d2d2", "#68a5da", "#e9eee9", "#ffe0b0", 0.07, 0.28],
-  [28, "#fff3e0", "#d8dce0", "#5c9fdc", "#dcecf3", "#ffffff", 0, 0.25],
+  [13, "#ffe6c4", "#d2d2d2", "#68a5da", "#dbe6ea", "#ffe0b0", 0.07, 0.28],
+  [28, "#fff3e0", "#d8dce0", "#5c9fdc", "#c9dfec", "#ffffff", 0, 0.25],
 ];
 
 const parse = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

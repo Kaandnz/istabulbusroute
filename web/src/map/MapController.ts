@@ -280,7 +280,7 @@ export class MapController {
   private stopAlive = () => {};
   /** Açılış çekimi; oynarken kamera ve saat onundur. */
   private shot: OpeningShot | null = null;
-  private wanted: { plan: OpeningPlan; began: () => void; done: () => void; rolling: boolean } | null = null;
+  private wanted: { plan: OpeningPlan; began: () => void; nearly: () => void; done: () => void; rolling: boolean } | null = null;
   /** Hatların açılıştaki yayılışı, 0..1. */
   private reveal = 1;
   private stopLang = () => {};
@@ -364,7 +364,7 @@ export class MapController {
       this.addSceneLayers();
       this.map.addControl(this.overlay);
       this.ready = true;
-      for (const layer of ["label-road", "label-small", "label-suburb", "label-town", "label-water", "label-water-line", "stops-label", "stops-major-label", "rail-badges"])
+      for (const layer of ["label-road", "label-small", "label-suburb", "label-town", "label-water", "label-water-line", "stops-label", "stops-major-label", "rail-badges", "sights-label"])
         this.map.setPaintProperty(layer, "text-opacity-transition" as never, { duration: 420, delay: 0 } as never);
       this.applyHush();
       this.applyLight(this.light, true);
@@ -434,8 +434,8 @@ export class MapController {
   // --- Açılış -----------------------------------------------------------------------
 
   /** Harita kurulur kurulmaz çağrılır: saat geriye alınır, kamera suyun üstüne iner. Zemin inince çekim başlar. */
-  open(plan: OpeningPlan, began: () => void, done: () => void) {
-    this.wanted = { plan, began, done, rolling: false };
+  open(plan: OpeningPlan, on: { began: () => void; nearly: () => void; done: () => void }) {
+    this.wanted = { plan, ...on, rolling: false };
     if (plan.kind !== "still") clock.show(plan.from);
     this.reveal = 0;
     // Sahne hiç gelmezse (eski cihaz, kopuk bağlantı) ekran ilk karede kalmasın.
@@ -457,6 +457,7 @@ export class MapController {
     else clock.goLive();
     this.reveal = 1;
     this.dirty = true;
+    this.applyHush();
     if (!wanted.rolling) wanted.began();
     if (!shot?.resting) wanted.done();
     if (!shot && this.ready) this.fitScene(0, true);
@@ -479,13 +480,14 @@ export class MapController {
         ready: () => this.net !== null && this.fleet !== null,
       },
       wanted.plan,
+      wanted.nearly,
       wanted.done,
     );
   }
   /** Uzun ekranda öndeki kıyı aşağıda kalsın, gökyüzüne yer açılsın. */
   private openingPadding() {
     const h = this.container.clientHeight;
-    return { left: 0, right: 0, top: this.portrait ? Math.round(h * 0.18) : Math.round(h * 0.06), bottom: 0 };
+    return { left: 0, right: 0, top: this.portrait ? Math.round(h * 0.1) : Math.round(h * 0.06), bottom: 0 };
   }
 
   setPicking(on: boolean) {
@@ -647,7 +649,7 @@ export class MapController {
     const gap = now - this.beat;
     this.beat = now;
     const { stage } = this;
-    if (!stage || stage.quality === 0 || stage.fps < 45 || gap > 400) {
+    if (!stage || stage.quality === 0 || stage.fps < 30 || gap > 400) {
       this.beats.length = 0;
       return;
     }
@@ -956,7 +958,7 @@ export class MapController {
 
   private applyHush() {
     const { scenic, hushed } = this;
-    const key = `${scenic}${hushed}`;
+    const key = `${scenic}${hushed}${this.shot ? (this.shot.resting ? 1 : 2) : 0}`;
     if (key === this.hushKey || !this.ready) return;
     this.hushKey = key;
     this.dirty = true;
@@ -973,6 +975,8 @@ export class MapController {
       ["stops-major-label", 1, from(15.4), 0],
       ["rail-badges", 1, 0, scenic ? 0 : 1],
     ];
+    // Açılış yazısız oynar; durunca yalnız üç ad belirir.
+    this.map.setPaintProperty("sights-label", "text-opacity", this.shot ? (this.shot.resting ? (["match", ["get", "id"], ["kiz-kulesi", "ayasofya", "topkapi"], 1, 0] as never) : 0) : 1);
     for (const [layer, flat, tilted, move] of looks) this.map.setPaintProperty(layer, "text-opacity", (hushed ? move : scenic ? tilted : flat) as never);
     this.fadeStops();
   }
@@ -1338,7 +1342,7 @@ export class MapController {
         const rank = SIGHTS.findIndex((s) => s.id === l.id);
         return {
           type: "Feature",
-          properties: { name: translate(l.name), rank: rank < 0 ? 99 : rank, kind: sightOf(l.id)?.kind ?? "", from: l.from },
+          properties: { id: l.id, name: translate(l.name), rank: rank < 0 ? 99 : rank, kind: sightOf(l.id)?.kind ?? "", from: l.from },
           geometry: { type: "Point", coordinates: [l.lon, l.lat] },
         } as Feature;
       }),
@@ -1796,7 +1800,7 @@ export class MapController {
   /** Dar ekranda boş harita: açılışın durduğu kare, Kız Kulesi'nin üstünden yarımada. */
   private overlook(duration: number) {
     const h = this.container.clientHeight;
-    const camera = { ...goldenView(h), padding: { left: 0, right: 0, top: 0, bottom: Math.round(h * 0.03) } };
+    const camera = { ...goldenView(h), padding: { left: 0, right: 0, top: 0, bottom: Math.round(h * 0.12) } };
     if (duration && !reducedMotion()) this.map.easeTo({ ...camera, duration, essential: true });
     else this.map.jumpTo(camera);
   }
@@ -1965,6 +1969,7 @@ export class MapController {
         this.wanted.began();
       }
       this.shot.step();
+      this.applyHush();
       if (!this.net) this.stage!.drawTraffic(null, null, NOT_SOLID, this.wake);
     }
     if (this.drawing) this.paintRoute();

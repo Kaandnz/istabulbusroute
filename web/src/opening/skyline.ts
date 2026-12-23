@@ -2,7 +2,7 @@ const minaret = (x: number, h: number) => `M${x - 0.9} 62V${62 - h}h1.8V62zM${x 
 const dome = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r * 0.82} 0 0 1 ${r * 2} 0z`;
 
 /** İstanbul silueti, 384 x 62: soldan sağa Süleymaniye, Galata, Ayasofya, Kız Kulesi, köprü. */
-export const SKYLINE = [
+export const SKYLINE: string[] = [
   "M0 62V53c12-2 22-4 34-4 18 0 26 3 40 3 16 0 24-2 36-2 18 0 30 3 46 3 14 0 26 1 44 5v4z",
   // Süleymaniye
   "M18 52h38v-9H18z", dome(37, 43, 10), dome(26, 46, 5.5), dome(48, 46, 5.5), minaret(15, 38), minaret(59, 38), minaret(20, 31), minaret(54, 31),
@@ -18,4 +18,4 @@ export const SKYLINE = [
   "M262 62V50h122v2H266v10zM288 62V26h3v36zM358 62V26h3v36z",
   "M262 47Q278 40 289 27Q324 62 360 27Q370 40 384 46V45Q370 38 360 25.600Q324 59.500 289 25.600Q278 38 262 45.800z",
   ...[300, 308, 316, 324, 332, 340, 348].map((x) => `M${x} ${43 - Math.abs(x - 324) * 0.26 + 0.2}h.7V50h-.7z`),
-].join("");
+];

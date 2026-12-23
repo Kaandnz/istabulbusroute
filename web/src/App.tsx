@@ -230,19 +230,19 @@ export function App() {
     const { plan } = opening;
     if (plan.kind === "none") lift(500);
     else {
-      controller.open(
-        plan,
-        () => {
-          lift(plan.kind === "full" ? 1300 : 700);
+      // İkinci gelişte ekran hemen kullanıma açılır; ilk gelişte manzara ve tek soru kalır.
+      const over = () => plan.kind === "short" || hurried;
+      controller.open(plan, {
+        began: () => {
+          lift(600);
           opening.set("oynuyor");
         },
-        // İkinci gelişte ekran hemen kullanıma açılır; ilk gelişte manzara ve tek soru kalır.
-        () => {
-          const over = plan.kind === "short" || hurried;
-          opening.set(over ? "bitti" : "duruldu");
-          if (over) controller.endOpening();
+        nearly: () => !over() && opening.set("duruldu"),
+        done: () => {
+          opening.set(over() ? "bitti" : "duruldu");
+          if (over()) controller.endOpening();
         },
-      );
+      });
     }
     let hurried = false;
     /** Dokunan, yazan, kaydıran beklemez. Aramaya dokunduysa onu `Where` karşılar. */
@@ -261,7 +261,8 @@ export function App() {
     const fail = () => setFailed(true);
     // Açılışta sıra manzaranın: dosyalar inerken işlenmez, arayüz ancak kamera durulunca kurulur.
     const rolling = opening.after("bekliyor");
-    const settled = opening.after("oynuyor");
+    // Soru belirirken kamera daha oturuyor; liste kurulurken takılmasın.
+    const settled = opening.after("oynuyor").then(() => new Promise((r) => setTimeout(r, plan.kind === "full" && !hurried ? 1100 : 0)));
     const index = rolling.then(loadIndex);
     index.then(async (i) => {
       await settled;

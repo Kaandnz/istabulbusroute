@@ -291,7 +291,7 @@ export class Traveller {
       if (x.eaten < 0 && Math.hypot(x.x - at!.x, x.y - at!.y) < reach) x.eaten = 0;
       else if (x.eaten >= 0) x.eaten += dt;
       const gone = clamp(x.eaten / 0.34, 0, 1);
-      const scale = this.size * 0.52 * (1 + gone * 0.5) * (1 - gone ** 3);
+      const scale = this.size * 0.36 * (1 + gone * 0.5) * (1 - gone ** 3);
       const beat = f.motion ? f.time * 2.6 - i * 0.7 : 0;
       m.makeRotationZ(this.turn + Math.sin(beat * 0.6) * 0.5).scale(new Vector3(scale, scale, scale));
       m.setPosition(x.x, x.y, this.size * (0.5 + Math.sin(beat) * 0.07 + gone * 0.7));

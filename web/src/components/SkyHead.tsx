@@ -31,7 +31,7 @@ export function SkyHead({ title, sub, children }: { title: string; sub?: string;
       {tone.night && STARS.map(([x, y], i) => <i key={x} className="star" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${i * 0.37}s` }} />)}
       <i className="disc" />
       <svg viewBox="0 0 384 62" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-        <path d={SKYLINE} />
+        {SKYLINE.map((d) => <path key={d} d={d} />)}
       </svg>
       <div className="sky-text">
         <small>{sub ?? [t(hello), weather].filter(Boolean).join(", ")}</small>

@@ -26,7 +26,7 @@ export const DAY: Palette = {
   land: "#DCD4C4",
   water: "#6FAFC2",
   park: "#B9CDA2",
-  building: "#E9E1D3",
+  building: "#C9B7A2",
   road: "#F7F2E8",
   roadMajor: "#FFFDF7",
   roadCasing: "#C3B8A4",

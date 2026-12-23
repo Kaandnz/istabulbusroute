@@ -174,7 +174,7 @@ export class Traffic {
     for (const name of only) {
       if (!fleet || !net || appear <= 0) break;
       const squad = fleet.squads[name];
-      const scale = Math.max(1, (steps(PIXELS[name], f.zoom) * f.mpp) / BASE[name]) * appear;
+      const scale = Math.max(1, (steps(PIXELS[name], f.zoom) * f.mpp) / BASE[name]);
       for (let i = 0; i < squad.count; i++) {
         const pattern = squad.patterns[i];
         const at = { lon: squad.positions[i * 3], lat: squad.positions[i * 3 + 1], segment: squad.segments[i] };
@@ -201,8 +201,13 @@ export class Traffic {
     for (const set of [this.bodies, this.trims, this.lamps]) for (const s of Object.values(set)) s.flush();
     for (const s of [this.shadows, this.beams, this.wakes, this.smoke]) s.flush();
     // Sokak lambaları: gece de hattın rengi okunur.
-    this.paint.color.setRGB(1.12 + f.night * 0.95, 1.12 + f.night * 0.78, 1.12 + f.night * 0.55);
-    this.glow.opacity = f.night;
+    // Alacakaranlıkta gök hâlâ aydınlık; o sırada araçlar parlamaz.
+    const dark = f.night ** 3;
+    this.paint.color.setRGB(1.12 + dark * 0.95, 1.12 + dark * 0.78, 1.12 + dark * 0.55);
+    // Beliren araçlar büyümez, saydamlıktan gelir.
+    this.paint.transparent = appear < 1;
+    this.paint.opacity = Math.max(appear, escort ? 1 - appear : 0);
+    this.glow.opacity = f.night * (escort ? 1 : appear);
     this.glow.visible = f.night > 0.03;
     this.beam.opacity = f.night * 0.5;
     this.beam.visible = f.night > 0.05;

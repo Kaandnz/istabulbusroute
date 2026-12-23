@@ -15,6 +15,23 @@ const show = () => {
 };
 show();
 
+const clockBox = () => document.getElementById("acilis-saat");
+/** Çekim boyunca göğün üstünde akan saat. */
+export function showClock(t: number) {
+  const box = clockBox();
+  if (!box) return;
+  box.dataset.akiyor = "1";
+  const m = Math.floor(t / 60);
+  const text = `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  if (box.textContent !== text) box.textContent = text;
+}
+export function hideClock() {
+  const box = clockBox();
+  if (!box || box.dataset.git) return;
+  box.dataset.git = "1";
+  setTimeout(() => box.remove(), 800);
+}
+
 /** İlk kareyi yumuşakça kaldırır. */
 export function lift(ms = 1100) {
   const box = document.getElementById("acilis");
@@ -31,6 +48,7 @@ export const opening = {
     if (phase === next || phase === "bitti") return;
     phase = next;
     if (next === "duruldu" || next === "bitti") {
+      hideClock();
       try {
         localStorage.setItem("acilis", "1");
       } catch {

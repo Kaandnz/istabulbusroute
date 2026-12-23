@@ -33,7 +33,7 @@ import type { Fleet, SquadName } from "../map/fleet";
 import type { Network } from "../map/network";
 import { streetCat } from "./cat";
 import { City, SHADE_LAYER } from "./city/city";
-import { GRADE_FRAGMENT, SCREEN_VERTEX, SKY_FRAGMENT, SPAN_FRAGMENT, SPAN_VERTEX } from "./city/shaders";
+import { GRADE_FRAGMENT, SCREEN_VERTEX, SKY_FRAGMENT, RIDGE_FRAGMENT, RIDGE_VERTEX, SPAN_FRAGMENT, SPAN_VERTEX } from "./city/shaders";
 import { Glow } from "./glow";
 import { Crowd, type WaitingStop } from "./crowd";
 import { buildFishermen, buildLandmark, buildSpan } from "./landmarks";
@@ -148,7 +148,7 @@ export class Stage implements CustomLayerInterface {
       depthTest: false,
       depthWrite: false,
       uniforms: {
-        uHorizonY: { value: 2 }, uAspect: { value: 1 }, uNight: { value: 0 }, uCloud: { value: 0 }, uTime: { value: 0 }, uTurn: { value: 0 }, uPhase: { value: 0.5 }, uMoonlight: { value: 0 },
+        uHorizonY: { value: 2 }, uAspect: { value: 1 }, uNight: { value: 0 }, uCloud: { value: 0 }, uTime: { value: 0 }, uTurn: { value: 0 }, uPhase: { value: 0.5 }, uMoonlight: { value: 0 }, uStars: { value: 0 },
         uDisc: { value: new Vector2(9, 9) }, uZenith: { value: new Vector3() }, uHorizon: { value: new Vector3() }, uSunColor: { value: new Vector3() }, uFog: { value: new Vector3() },
       }, // prettier-ignore
     }),
@@ -161,7 +161,7 @@ export class Stage implements CustomLayerInterface {
       transparent: true,
       depthTest: false,
       depthWrite: false,
-      uniforms: { uGrade: { value: new Vector3() }, uAmount: { value: 0 }, uToward: { value: new Vector2() } },
+      uniforms: { uGrade: { value: new Vector3() }, uAmount: { value: 0 }, uAspect: { value: 1 }, uToward: { value: new Vector2() }, uDisc: { value: new Vector2(9, 9) } },
     }),
   );
   private crowd = new Crowd();
@@ -189,11 +189,14 @@ export class Stage implements CustomLayerInterface {
   private bloom = new Glow();
   /** Hatlar açılışta damar gibi parlarken geçici olarak artar. */
   surge = 0;
+  /** Açılışta karşı kıyının puslu sırtı, 0..1. */
+  ridge = 0;
   /** Kamera her karede kıpırdıyor. */
   rolling = false;
   /** 2 hepsi, 1 hale kapalı, 0 en sade. Kare hızı düşünce kendiliğinden iner. */
   quality = 2;
   private haze = new Color();
+  private sea = new Color();
   private last = performance.now();
   private frame: Frame = { time: 0, clock: 0, zoom: 10, pitch: 0, bearing: 0, mpp: 38, night: 0, center: [0, 0], motion: true };
 
@@ -205,12 +208,15 @@ export class Stage implements CustomLayerInterface {
     this.scene.add(
       this.sun, this.sun.target, this.air, this.traffic.group, this.crowd.group, this.gulls.mesh,
       this.dolphins.group, this.plane.group, this.fireworks.points, this.weather.group, this.ribbons,
-      this.grade, this.trail, this.traveller.group, this.tube,
+      this.grade, this.trail, this.traveller.group, this.tube, this.hill,
     );
     // Gökyüzü kendi sahnesinde ve en önce: kuleler önünde kalsın.
     this.heaven.add(this.sky);
     this.trail.frustumCulled = false;
-    this.tube.frustumCulled = false;
+    this.tube.frustumCulled = this.hill.frustumCulled = false;
+    // Yapılardan önce çizilir: camiler sırtın önünde durur.
+    this.hill.renderOrder = -5;
+    this.hill.visible = false;
     this.tube.renderOrder = 0.3;
     this.trail.renderOrder = 7;
     this.trail.visible = false;
@@ -432,6 +438,58 @@ export class Stage implements CustomLayerInterface {
           gl_FragColor = vec4(mix(tone, vec3(1.0), comet * 0.8), max(dash * 0.92, comet)); }`,
     }),
   );
+  /** Yarımadanın ve Galata'nın sırtı; gerçek tepelerin boyuna yakın. */
+  private hill = (() => {
+    const lines: [lon: number, lat: number, high: number][][] = [
+      [[28.9872, 41.0162, 6], [28.9845, 41.0125, 34], [28.9805, 41.0085, 42], [28.976, 41.0062, 40], [28.97, 41.0055, 34], [28.962, 41.0045, 44], [28.952, 41.0048, 38], [28.942, 41.0035, 30], [28.93, 40.9985, 26], [28.915, 40.9925, 22], [28.89, 40.985, 18]],
+      [[28.9805, 41.0165, 12], [28.972, 41.0135, 40], [28.964, 41.0165, 52], [28.953, 41.019, 56], [28.944, 41.026, 48]],
+      [[28.9715, 41.0225, 10], [28.9742, 41.0258, 44], [28.978, 41.0305, 60], [28.985, 41.0365, 72], [28.993, 41.0405, 58], [29.002, 41.0438, 46], [29.01, 41.0475, 54]],
+    ];
+    const [position, top, index] = [[], [], []] as number[][];
+    for (const line of lines) {
+      const at = line.map(([lon, lat, high]) => [...toWorld(lon, lat), high]);
+      const n = 60;
+      for (let i = 0; i <= n; i++) {
+        const u = (i / n) * (at.length - 1);
+        const k = Math.min(at.length - 2, Math.floor(u));
+        const r = u - k;
+        const [x, y, h] = [0, 1, 2].map((d) => at[k][d] + (at[k + 1][d] - at[k][d]) * r);
+        // Çatıların tırtığı: sırtın üstü ip gibi düz değildir.
+        const rough = h * (1 + 0.1 * Math.sin(i * 1.9) + 0.07 * Math.sin(i * 4.7 + 1));
+        const edge = Math.min(1, i / 4, (n - i) / 6);
+        for (const up of [0, 1]) {
+          position.push(x, y, up ? rough * 1.12 : 0);
+          top.push(up, edge);
+        }
+        const first = position.length / 3;
+        if (i) index.push(first - 4, first - 3, first - 1, first - 4, first - 1, first - 2);
+      }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
+    g.setAttribute("aTop", new BufferAttribute(new Float32Array(top), 2));
+    g.setIndex(index);
+    return new Mesh(g, new ShaderMaterial({
+      vertexShader: RIDGE_VERTEX,
+      fragmentShader: RIDGE_FRAGMENT,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      uniforms: { uHorizon: { value: new Vector3() }, uZenith: { value: new Vector3() }, uShow: { value: 0 }, uNight: { value: 0 } },
+    }));
+  })();
+
+  /** Yürüyen kedinin önündeki binalar aralanır; araçta ve açık yerde gerek kalmaz. */
+  private openFor(f: Frame, dt: number) {
+    const { hole } = this.city;
+    const { walk } = this.traveller;
+    const want = walk && f.pitch > 40 ? 1 : 0;
+    if (walk) [hole.x, hole.y] = toWorld(walk.lon, walk.lat);
+    hole.z = clamp(f.mpp * 150, 26, 150);
+    hole.w += (want - hole.w) * (f.motion ? 1 - Math.exp(-dt * 3) : 1);
+    if (hole.w < 0.01) hole.w = 0;
+  }
+
   /** Marmaray denizin altında: suyun içinden sızan soluk bir ışık, trenler geçerken kısa bir parıltı. */
   private tube = (() => {
     const at = TUBE.map(([lon, lat]) => toWorld(lon, lat));
@@ -641,7 +699,17 @@ export class Stage implements CustomLayerInterface {
     this.paintSky(up, clientWidth / clientHeight);
     // Uzak mahalleler kara renginde bitmez, ufkun pusuna karışır.
     this.haze.copy(this.land).lerp(this.glow.horizon, 0.62 - f.night * 0.22);
-    fps = Math.max(fps, this.city.update(f, this.glow, this.water, this.haze, this.weather.settled, this.state.wind, (clientHeight * 0.5) / Math.tan((this.map.getVerticalFieldOfView() * Math.PI) / 360)));
+    // Yağmurda deniz kurşuni olur.
+    this.sea.copy(this.water).lerp(raw("#6d828c"), this.glow.gloom * 0.78);
+    this.hill.visible = this.ridge > 0.01;
+    if (this.hill.visible) {
+      const u = this.hill.material.uniforms;
+      u.uShow.value = this.ridge;
+      u.uNight.value = f.night;
+      for (const [name, c] of [["uHorizon", this.glow.horizon], ["uZenith", this.glow.zenith]] as const) u[name].value.set(c.r, c.g, c.b);
+    }
+    this.openFor(f, dt);
+    fps = Math.max(fps, this.city.update(f, this.glow, this.sea, this.haze, this.weather.settled, this.state.wind, (clientHeight * 0.5) / Math.tan((this.map.getVerticalFieldOfView() * Math.PI) / 360)));
     this.traveller.perch = this.hero ? this.traffic.perch : null;
     const { sky: weather } = this.state;
     if (this.traveller.update(f, dt, { hat: newYear().week, umbrella: weather === "rain", scarf: weather === "snow" })) fps = 60;
@@ -728,12 +796,15 @@ export class Stage implements CustomLayerInterface {
       s.uDisc.value.set(...((glow.altitude > -5 ? at(Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)) : at(moon.x, moon.y, moon.z)) ?? [9, 9]));
       s.uPhase.value = glow.phase;
       s.uMoonlight.value = glow.moonlight;
+      s.uStars.value = clamp((-glow.altitude - 5) / 5) * (1 - this.state.cloud);
       for (const [name, c] of [["uZenith", glow.zenith], ["uHorizon", glow.horizon], ["uSunColor", glow.sun], ["uFog", this.land]] as const) s[name].value.set(c.r, c.g, c.b);
     }
     const g = this.grade.material.uniforms;
     this.grade.visible = glow.gradeAlpha > 0.004;
     g.uGrade.value.set(glow.grade.r, glow.grade.g, glow.grade.b);
     g.uAmount.value = glow.gradeAlpha;
+    g.uAspect.value = aspect;
+    g.uDisc.value.copy(this.sky.visible && glow.altitude > -5 ? s.uDisc.value : new Vector2(9, 9));
     const toward = (glow.azimuth * Math.PI) / 180 - up;
     g.uToward.value.set(Math.sin(toward), Math.cos(toward));
   }

@@ -20,7 +20,8 @@ export function lastTurn(now: number, date = new Date()): number {
   let later = height(now);
   for (let back = 120; back < 17 * 3600; back += 120) {
     const here = height(now - back);
-    if ((here >= 5 && later < 5) || (here <= -5 && later > -5)) return wrap(now - back);
+    // Akşam güneş batmadan az önce, sabah doğar doğmaz: iki açılışta da güneş görünür, gece görünmez.
+    if ((here >= 5 && later < 5) || (here <= -0.6 && later > -0.6)) return wrap(now - back + (here < 0 ? 120 : 0));
     later = here;
   }
   return wrap(now - 3600);
@@ -41,3 +42,18 @@ export function flow(k: number, span: number): number {
 
 /** Boş açılış ekranı mı; hat, durak ya da yolculuk bağlantısıyla gelen beklemez. */
 export const isFront = (hash: string) => ["", "#", "#/", "#/yol/-/-"].includes(hash);
+
+/** Çekimin başındaki görüş açısı ve ufkun ekrandaki yeri; ilk karedeki siluet de buna göre durur. */
+export const WIDE = 60;
+export const START_PITCH = 84.5;
+export const HORIZON = 0.5 - (Math.tan(((90 - START_PITCH) * Math.PI) / 180) / Math.tan((WIDE * Math.PI) / 360)) / 2;
+
+/** Güneşin çekimin ilk karesindeki yeri, ekranın oranı olarak. */
+export function sunSpot(t: number, wide: number, tall: number, date = new Date()): { x: number; y: number } {
+  const { altitude, azimuth } = sunAt(t, date);
+  const lens = (tall / 2) / Math.tan((WIDE * Math.PI) / 360);
+  const turn = ((azimuth - facing(t, date)) * Math.PI) / 180;
+  return { x: 0.5 + (Math.tan(turn) * lens) / wide, y: HORIZON - (Math.tan((altitude * 0.62 * Math.PI) / 180) * lens) / tall };
+}
+/** Çekim güneşe karşı başlar; güneş kadrajın az solunda kalır. */
+export const facing = (t: number, date = new Date()): number => sunAt(t, date).azimuth + (sunAt(t, date).azimuth > 180 ? 3 : 4);

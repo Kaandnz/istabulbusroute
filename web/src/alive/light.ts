@@ -25,6 +25,8 @@ export interface Light {
   moon: Vector3;
   moonlight: number;
   phase: number;
+  /** Gündüz kapalı ve yağışlı havanın kasveti, 0..1. */
+  gloom: number;
 }
 
 /** Gölgelendiriciler sRGB ile hesaplar; renk olduğu gibi kalsın diye dönüştürülmez. */
@@ -38,7 +40,7 @@ const parsed = SKY_KEYS.map(([a, ...rest]) => ({
 
 export function makeLight(): Light {
   const c = () => new Color();
-  return { dir: new Vector3(), sun: c(), ambient: c(), zenith: c(), horizon: c(), grade: c(), gradeAlpha: 0, lit: 0, shadow: 0, shift: [0, 0], altitude: 0, azimuth: 0, moon: new Vector3(0, 0, 1), moonlight: 0, phase: 0.5 };
+  return { dir: new Vector3(), sun: c(), ambient: c(), zenith: c(), horizon: c(), grade: c(), gradeAlpha: 0, lit: 0, shadow: 0, shift: [0, 0], altitude: 0, azimuth: 0, moon: new Vector3(0, 0, 1), moonlight: 0, phase: 0.5, gloom: 0 };
 }
 
 /** Penceredeki ışıklar akşam çok, gece yarısından sonra az. */
@@ -86,12 +88,16 @@ export function lightAt(clock: number, cloud: number, out: Light): Light {
   out.dir.set(Math.sin(ra) * Math.cos(re), Math.cos(ra) * Math.cos(re), Math.sin(re));
   const reach = Math.min(2.6, 1 / Math.tan(re));
   out.shift = [-Math.sin(ra) * reach, -Math.cos(ra) * reach];
+  out.gloom = clamp((cloud - 0.5) / 0.35) * clamp((altitude + 4) / 8);
   if (cloud > 0) {
-    const gray = raw("#c9d0d4").multiplyScalar(day ? 0.35 + clamp(altitude / 20) * 0.65 : 0.2);
-    out.sun.lerp(gray, cloud * 0.55);
-    out.zenith.lerp(gray, cloud * 0.6);
-    out.horizon.lerp(gray, cloud * 0.35);
+    const gray = raw("#a9b4ba").multiplyScalar(day ? 0.38 + clamp(altitude / 20) * 0.62 : 0.2);
+    out.sun.lerp(gray, cloud * 0.72);
+    out.zenith.lerp(raw("#7d8b95").multiplyScalar(day ? 0.4 + clamp(altitude / 20) * 0.6 : 0.2), cloud * 0.82);
+    out.horizon.lerp(gray, cloud * 0.7);
+    out.ambient.lerp(raw("#aab4bb").multiplyScalar(day ? 1 : 0.24), cloud * (day ? 0.5 : 0.2));
     out.gradeAlpha *= 1 - cloud * 0.35;
+    // Yağmurda evlerin ışığı gündüz de yanar.
+    out.lit = Math.max(out.lit, out.gloom * 0.3);
   }
   return out;
 }

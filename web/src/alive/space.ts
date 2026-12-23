@@ -107,8 +107,8 @@ export function deckHeight(x: number, y: number): number {
 
 /** Duvarlar kubbelerden çok ışık alır; ışık yukarı çıktıkça söner, minarelerin ucuna azı ulaşır. */
 const FLOOD = `#include <emissivemap_fragment>
-float wall = 1.0 - 0.72 * smoothstep(0.1, 0.9, vUp);
-float reach = 0.3 + 0.85 * exp(-max(vHigh, 0.0) / 17.0) + 0.2 * exp(-pow((vHigh - 46.0) / 14.0, 2.0));
+float wall = 1.0 - 0.86 * smoothstep(0.05, 0.8, vUp);
+float reach = 0.14 + 1.25 * exp(-max(vHigh, 0.0) / 13.0) + 0.22 * exp(-pow((vHigh - 46.0) / 12.0, 2.0));
 vec3 gold = mix(vec3(1.0, 0.66, 0.3), vec3(1.0, 0.44, 0.1), exp(-max(vHigh, 0.0) / 22.0));
 totalEmissiveRadiance += vColor.rgb * gold * wall * reach * uFlood;`;
 
