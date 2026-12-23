@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import { build, defineConfig, type Plugin } from "vite";
 
 const BUILD = join(import.meta.dirname, "../data/build");
 
@@ -23,10 +23,32 @@ function data(): Plugin {
   };
 }
 
+/** İlk kare (gökyüzü ve siluet) index.html'in içine gömülür: ekrana gelmek için hiçbir dosyayı beklemez. */
+function splash(): Plugin {
+  const folder = join(import.meta.dirname, "src/opening");
+  const make = async () => {
+    const out = await build({
+      configFile: false,
+      logLevel: "error",
+      build: { write: false, minify: true, lib: { entry: join(folder, "splash.ts"), formats: ["iife"], name: "acilis" } },
+    });
+    const [{ output }] = out as unknown as { output: { code: string }[] }[];
+    const css = readFileSync(join(folder, "splash.css"), "utf8").replace(/\s*\n\s*/g, "");
+    return `<style>${css}</style><script>${output[0].code.replaceAll("</script", "<\\/script").trim()}</script>`;
+  };
+  return {
+    name: "istanbul-acilis",
+    transformIndexHtml: { order: "post", handler: async (html, { bundle }) => {
+      const stage = Object.keys(bundle ?? {}).find((name) => /stage-[^/]*\.js$/.test(name));
+      return html.replace("<!-- acilis -->", await make()).replace("</title>", stage ? `</title>\n    <link rel="modulepreload" crossorigin href="./${stage}" />` : "</title>");
+    } },
+  };
+}
+
 export default defineConfig({
   // Göreli adresler: site kök dizinde de alt klasörde de (GitHub Pages) çalışır.
   base: "./",
-  plugins: [react(), data()],
+  plugins: [react(), data(), splash()],
   server: { port: 5173 },
   worker: { format: "es" },
   build: { chunkSizeWarningLimit: 2500 },

@@ -126,8 +126,8 @@ export const skyAt = (k: number, horizon?: string) => ({
   "horizon-color": horizon ?? css(mixRgb("#24384A", "#EAF3F5", k)),
   "fog-color": horizon ?? css(mixRgb("#16222B", "#EAF1F2", k)),
   "sky-horizon-blend": 0.7,
-  "horizon-fog-blend": 0.6,
-  "fog-ground-blend": 0.82,
+  "horizon-fog-blend": 0.7,
+  "fog-ground-blend": 0.55,
 });
 
 export function buildStyle(k: number): StyleSpecification {

@@ -3,6 +3,8 @@ import type { Material } from "three";
 import { SPANS, TURN } from "./spans";
 import { LANDMARKS } from "./places";
 
+export { TUBE, underSea } from "./tube";
+
 export const mercator = (lon: number, lat: number): [number, number] => [
   (180 + lon) / 360,
   (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2,
@@ -103,19 +105,32 @@ export function deckHeight(x: number, y: number): number {
   return 0;
 }
 
+/** Duvarlar kubbelerden çok ışık alır; ışık yukarı çıktıkça söner, minarelerin ucuna azı ulaşır. */
+const FLOOD = `#include <emissivemap_fragment>
+float wall = 1.0 - 0.72 * smoothstep(0.1, 0.9, vUp);
+float reach = 0.3 + 0.85 * exp(-max(vHigh, 0.0) / 17.0) + 0.2 * exp(-pow((vHigh - 46.0) / 14.0, 2.0));
+vec3 gold = mix(vec3(1.0, 0.66, 0.3), vec3(1.0, 0.44, 0.1), exp(-max(vHigh, 0.0) / 22.0));
+totalEmissiveRadiance += vColor.rgb * gold * wall * reach * uFlood;`;
+
 /** Kar tutunca yukarı bakan yüzeyler ağarır. Bütün modellerin malzemesi bunu paylaşır. */
 export const snowed = { value: 0 };
-export function withSnow<T extends Material>(material: T): T {
+/** Gece projektörlerinin gücü. */
+export const floodlit = { value: 0 };
+/** `flood`: simge yapılar gece dipten yukarı altın ışıkla yıkanır. */
+export function withSnow<T extends Material>(material: T, flood = false): T {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSnow = snowed;
+    shader.uniforms.uFlood = floodlit;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying float vUp;")
+      .replace("#include <common>", "#include <common>\nvarying float vUp; varying float vHigh;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvHigh = (modelMatrix * vec4(transformed, 1.0)).z;")
       .replace(
         "#include <beginnormal_vertex>",
         "#include <beginnormal_vertex>\nvUp = normalize(mat3(modelMatrix) * objectNormal).z;",
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying float vUp;\nuniform float uSnow;")
+      .replace("#include <common>", "#include <common>\nvarying float vUp; varying float vHigh;\nuniform float uSnow, uFlood;")
+      .replace("#include <emissivemap_fragment>", flood ? FLOOD : "#include <emissivemap_fragment>")
       .replace(
         "#include <color_fragment>",
         "#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 0.98), uSnow * smoothstep(0.35, 0.75, vUp));",

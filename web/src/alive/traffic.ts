@@ -7,7 +7,6 @@ import {
   DoubleSide,
   DynamicDrawUsage,
   Group,
-  IcosahedronGeometry,
   InstancedMesh,
   type Material,
   MeshBasicMaterial,
@@ -20,7 +19,7 @@ import type { Fleet, SquadName } from "../map/fleet";
 import { type Network, type OnPath, stepBack } from "../map/network";
 import { lineOf } from "../lines";
 import type { Group as Kind } from "../types";
-import { deckHeight, type Frame, steps, toWorld, withSnow } from "./space";
+import { deckHeight, type Frame, steps, toWorld, TUBE, underSea, withSnow } from "./space";
 import type { Perch } from "./traveller";
 import { buildModels, type Model, type Parts } from "./vehicles3d";
 
@@ -113,6 +112,13 @@ export interface Rider {
   scale: number;
   length: number;
 }
+/** Açılışta kameranın önünde giden vapur. */
+export interface Escort {
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+}
 interface Target extends Rider {
   pattern: number;
   trip: number;
@@ -123,6 +129,10 @@ export class Traffic {
   readonly group = new Group();
   /** Tıklama ve "bin" için o karede çizilen araçlar. */
   readonly targets: Target[] = [];
+  /** Tıklanmaz ama martıları peşine takar. */
+  readonly guests: Rider[] = [];
+  /** Denizin altından geçen trenler, tüpün neresinde (0..1). */
+  readonly diving: number[] = [];
   private bodies = {} as Record<Model, Swarm>;
   private trims = {} as Record<Model, Swarm>;
   private lamps = {} as Record<Model, Swarm>;
@@ -130,6 +140,7 @@ export class Traffic {
   private beams: Swarm;
   private wakes: Swarm;
   private smoke: Swarm;
+  private haze: ShaderMaterial;
   private models: Record<Model, Parts> = buildModels();
   private paint = withSnow(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   private glow = new MeshBasicMaterial({ vertexColors: true, transparent: true });
@@ -150,22 +161,28 @@ export class Traffic {
     this.beams = new Swarm(this.group, flat(1, 1, 0.5), this.beam, false, 1);
     this.foam = foamMaterial();
     this.wakes = new Swarm(this.group, flat(1, 1, -0.5), this.foam, false, 0);
-    this.smoke = new Swarm(this.group, new IcosahedronGeometry(1, 1), new MeshLambertMaterial({ color: "#c9d2d5", transparent: true, opacity: 0.55, depthWrite: false }), false, 4);
+    this.smoke = new Swarm(this.group, new PlaneGeometry(2.6, 2.6), (this.haze = smokeMaterial()), false, 4);
   }
 
   /** `only`: yalnızca bu takımlar 3D çizilir. `paint`: hat başına üç bayt, hattın kendi rengi. */
-  update(fleet: Fleet, net: Network, f: Frame, only: ReadonlySet<SquadName>, hero: Hero | null, paint: Uint8Array) {
-    this.targets.length = 0;
+  update(fleet: Fleet | null, net: Network | null, f: Frame, only: ReadonlySet<SquadName>, hero: Hero | null, paint: Uint8Array, escort: Escort | null, appear: number) {
+    this.targets.length = this.guests.length = this.diving.length = 0;
     this.perch = null;
+    if (escort) this.sail(escort, f);
     const [hx, hy] = hero ? toWorld(hero.at.lon, hero.at.lat) : [0, 0];
     const heroScale = hero ? this.heroScale(hero, f) : 1;
     for (const name of only) {
+      if (!fleet || !net || appear <= 0) break;
       const squad = fleet.squads[name];
-      const scale = Math.max(1, (steps(PIXELS[name], f.zoom) * f.mpp) / BASE[name]);
+      const scale = Math.max(1, (steps(PIXELS[name], f.zoom) * f.mpp) / BASE[name]) * appear;
       for (let i = 0; i < squad.count; i++) {
         const pattern = squad.patterns[i];
         const at = { lon: squad.positions[i * 3], lat: squad.positions[i * 3 + 1], segment: squad.segments[i] };
         const trip = squad.trips[i];
+        if (name === "rail" && underSea(at.lon, at.lat) && lineOf(net.codes[net.lineOf[pattern]]).mode === "train") {
+          this.diving.push((at.lon - TUBE[0][0]) / (TUBE[TUBE.length - 1][0] - TUBE[0][0]));
+          if (trip !== hero?.trip) continue;
+        }
         if (hero) {
           // Binilen araç bir kez çizilir; aynı yoldaki eşi de üstüne binmesin.
           if (trip === hero.trip) continue;
@@ -176,7 +193,7 @@ export class Traffic {
         this.convoy(net, pattern, trip, name, carsOf(net, pattern, name), at, scale, f);
       }
     }
-    if (hero) {
+    if (hero && net) {
       const name = SQUAD[hero.group];
       this.dye(net, hero.pattern, paint);
       this.convoy(net, hero.pattern, hero.trip, name, carsOf(net, hero.pattern, name), hero.at, heroScale, f, true);
@@ -191,6 +208,8 @@ export class Traffic {
     this.beam.visible = f.night > 0.05;
     this.foam.uniforms.time.value = f.motion ? f.time : 0;
     this.foam.uniforms.night.value = f.night;
+    this.haze.uniforms.night.value = f.night;
+    this.haze.uniforms.turn.value = ((90 - f.bearing) * Math.PI) / 180;
   }
 
   /** Kedinin aracı uzaktan da seçilsin diye ötekilerden biraz iri. */
@@ -207,8 +226,22 @@ export class Traffic {
     this.tint.setRGB(paint[line] / 255, paint[line + 1] / 255, paint[line + 2] / 255, SRGBColorSpace);
   }
 
+  /** Tarifedeki vapurlardan değil; açılışın ve gecenin süsü. */
+  private sail(boat: Escort, f: Frame) {
+    const { x, y, angle, scale } = boat;
+    const wave = f.motion ? f.time * 0.9 : 0;
+    const pale = 0.95 - f.night * 0.5;
+    this.tint.setRGB(pale, pale, pale * 1.02);
+    this.put("boat", x, y, Math.sin(wave) * 0.35 * scale, angle, Math.sin(wave * 0.8) * 0.014, Math.sin(wave * 0.7 + 1) * 0.03, scale);
+    const length = this.models.boat.length * scale;
+    this.plate(this.shadows, x, y, 0.05, angle, length, 10 * scale);
+    this.plate(this.wakes, x + Math.cos(angle) * length * 0.42, y + Math.sin(angle) * length * 0.42, 0.05, angle, length * 3.4, length * 0.8);
+    this.puff(x, y, 0, angle, scale, 3, f);
+    this.guests.push({ x, y, z: 2 * scale, angle, scale, length });
+  }
+
   clear() {
-    this.targets.length = 0;
+    this.targets.length = this.guests.length = this.diving.length = 0;
     this.perch = null;
     for (const set of [this.bodies, this.trims, this.lamps]) for (const s of Object.values(set)) s.flush();
     for (const s of [this.shadows, this.beams, this.wakes, this.smoke]) s.flush();
@@ -347,6 +380,32 @@ function beamTexture() {
       g.lineTo(0, y + 4);
       g.fill();
     }
+  });
+}
+
+/** Baca dumanı: kenarı yumuşak, hep kameraya dönük pamuklar. */
+function smokeMaterial() {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { night: { value: 0 }, turn: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv; varying float vSeed; uniform float turn;
+      void main() {
+        vUv = uv;
+        vec3 at = instanceMatrix[3].xyz; float size = instanceMatrix[0].x;
+        vSeed = fract(float(gl_InstanceID) * 0.37);
+        vec2 right = vec2(sin(turn), -cos(turn));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(at + vec3(right * position.x, position.y) * size, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv; varying float vSeed; uniform float night;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float lump = sin(p.x * 5.0 + vSeed * 20.0) * sin(p.y * 4.0 + vSeed * 9.0) * 0.12;
+        float a = smoothstep(1.0, 0.1, length(p) + lump);
+        gl_FragColor = vec4(mix(mix(vec3(0.74, 0.76, 0.78), vec3(0.97), vUv.y), vec3(0.2, 0.24, 0.32), night * 0.8), a * a * 0.42);
+      }`,
   });
 }
 

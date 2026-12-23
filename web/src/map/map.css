@@ -27,7 +27,7 @@
   margin: 0;
   padding: 2px 8px;
   border-radius: 6px 0 0 0;
-  background: color-mix(in srgb, var(--map-paper) 90%, transparent);
+  background: color-mix(in srgb, var(--map-paper) 34%, transparent);
   color: var(--map-ink);
   font: 400 11px/1.5 Barlow, system-ui, sans-serif;
 }

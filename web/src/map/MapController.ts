@@ -21,7 +21,7 @@ import { skyNow } from "../alive/sky";
 import { layout } from "../layout";
 import { horizonAt } from "../alive/skytone";
 import type { Hit3D, Ribbon, Stage } from "../alive/stage";
-import { deckHeight, toWorld, WATER_SPANS } from "../alive/space";
+import { deckHeight, toWorld, underSea, WATER_SPANS } from "../alive/space";
 import { alive, newYear } from "../alive/state";
 import { clock, DAY_SECONDS } from "../clock";
 import { towardsText } from "../format";
@@ -29,12 +29,16 @@ import { onLang, t as translate } from "../i18n";
 import { colorOf, groupColor, GROUPS, groupOfLine, inkOn, labelOf, lineOf } from "../lines";
 import { crowdAt, getLive } from "../live";
 import { modes } from "../modes";
+import type { OpeningPlan } from "../opening/plan";
+import { goldenView, OpeningShot } from "../opening/shot";
 import { DAY, NIGHT } from "../palette";
 import type { Group, LatLon, MapEvents, Pattern, Scene, ShapePoint, StopInfo } from "../types";
 import { Fleet, type Squad, type SquadName } from "./fleet";
 import "./map.css";
-import { locate, type Network, spot, type StreetFlows, streetFlows, upperBound, weekdayTrips } from "./network";
-import { distinctPatterns, ferryLanes, gatherPaths, type PathData } from "./paths";
+import type { StreetFlows } from "./flows";
+import { locate, type Network, spot, upperBound } from "./network";
+import { type Drawing, STREET_GROUPS, type StreetGroup } from "./drawing";
+import { gatherPaths, type PathData } from "./paths";
 import {
   ANCHOR_3D,
   ANCHOR_LABELS,
@@ -91,9 +95,6 @@ const NOT_SOLID: ReadonlySet<SquadName> = new Set();
 /** Oyunda hattın kendi rengi ipucu olmasın. */
 const SECRET = { day: "#24353D", night: "#D5DFE3", major: false };
 
-/** Sokak ağı grupları alttan üste. Vapur ve raylı hatlar ayrı çizilir. */
-const STREET_GROUPS = ["minibus", "bus", "metrobus"] as const;
-type StreetGroup = (typeof STREET_GROUPS)[number];
 /** Sefer sayısına göre saydamlık: [en az, gündüz en çok, gece en çok, eğri] ve kalınlık çarpanı. */
 const STREET_LOOK: Record<StreetGroup, { alpha: [number, number, number, number]; width: number }> = {
   minibus: { alpha: [12, 95, 105, 1.8], width: 0.7 },
@@ -244,10 +245,10 @@ export class MapController {
   private lanes: PathData | null = null;
   private railPaths: PathData | null = null;
   /** Raylı çizimin her noktası -> hat. */
-  private railLine = new Uint32Array(0);
+  private railLine: Uint32Array = new Uint32Array(0);
   private railData: { light: number; data: object } | null = null;
   /** Hat -> GROUPS içindeki sıra. */
-  private groupOf = new Uint8Array(0);
+  private groupOf: Uint8Array = new Uint8Array(0);
   /** Hat başına üç bayt: araç gövdesi ve hattın kendi rengi, o anki ışıkta. */
   private body = new Uint8Array(0);
   private wake = new Uint8Array(0);
@@ -277,6 +278,11 @@ export class MapController {
   private atlas = vehicleAtlas();
   private stopModes = () => {};
   private stopAlive = () => {};
+  /** Açılış çekimi; oynarken kamera ve saat onundur. */
+  private shot: OpeningShot | null = null;
+  private wanted: { plan: OpeningPlan; began: () => void; done: () => void; rolling: boolean } | null = null;
+  /** Hatların açılıştaki yayılışı, 0..1. */
+  private reveal = 1;
   private stopLang = () => {};
   /** Adını sahnenin kendisinin yazdığı duraklar; genel katman bunları tekrar yazmaz. */
   private labelled: number[] = [];
@@ -299,6 +305,8 @@ export class MapController {
       minZoom: 8,
       maxZoom: 19,
       maxPitch: 78,
+      // Üç kat keskinlik gözle seçilmez ama telefonda kareyi yarıya düşürür.
+      pixelRatio: Math.min(devicePixelRatio, layout() === "wide" ? 2 : 2.2),
       canvasContextAttributes: { antialias: true },
       maxBounds: [
         [27.2, 40.3],
@@ -327,6 +335,8 @@ export class MapController {
       this.map.off("styledata", fold);
     });
     this.map.touchZoomRotate.disableRotation();
+    // Yatık bakışta ufka doğru karo sayısı katlanır; uzaktakiler zaten pusun içinde.
+    this.map.setSourceTileLodParams(9.3, layout() === "wide" ? 2 : 1.4);
     // MapLibre 6 `transform` alanını kaldırdı, deck.gl 9.4 ise yüksekliği hâlâ oradan okuyor.
     if (!("transform" in this.map)) {
       Object.defineProperty(this.map, "transform", {
@@ -354,6 +364,9 @@ export class MapController {
       this.addSceneLayers();
       this.map.addControl(this.overlay);
       this.ready = true;
+      for (const layer of ["label-road", "label-small", "label-suburb", "label-town", "label-water", "label-water-line", "stops-label", "stops-major-label", "rail-badges"])
+        this.map.setPaintProperty(layer, "text-opacity-transition" as never, { duration: 420, delay: 0 } as never);
+      this.applyHush();
       this.applyLight(this.light, true);
       this.applyStops();
       this.applyScene(false);
@@ -379,26 +392,27 @@ export class MapController {
       });
     this.map.on("move", () => (this.dirty = true));
     this.map.on("moveend", () => this.declutter());
+    this.map.on("movestart", () => this.hush(true));
+    this.map.on("moveend", () => this.hush(false));
     this.map.on("click", (e) => this.click(e));
   }
 
   // --- Dışarıya açık ---------------------------------------------------------------
 
-  setNetwork(net: Network) {
+  setNetwork(net: Network, drawing: Drawing) {
     this.net = net;
-    this.prepare();
+    this.prepare(net, drawing);
   }
 
   setStops(stops: StopInfo[]) {
     this.stops = stops;
     this.stopById = new Map(stops.map((s) => [s.id, s]));
-    // Hat türleri ve renkleri duraklarla aynı cevapta gelir; ağ önce indiyse şimdi hazırlanır.
-    this.prepare();
-    if (this.ready && !this.net) this.applyStops();
+    if (this.ready) this.applyStops();
   }
 
   setScene(scene: Scene) {
     this.scene = scene;
+    if ((this.shot || this.wanted) && !this.vacant) this.endOpening();
     if (this.ready) this.applyScene(true);
   }
 
@@ -410,10 +424,68 @@ export class MapController {
     const first = this.padding.left + this.padding.right + this.padding.bottom === 0;
     const { top, bottom } = this.padding;
     this.padding = padding;
+    if (this.shot || this.wanted) refit = false;
     if (refit && this.ready && !first && !this.touched && !this.voyage && !this.touring && (top !== padding.top || bottom !== padding.bottom) && this.framed()) this.fitScene(520, true);
     this.container.style.setProperty("--map-pad-bottom", `${padding.bottom}px`);
     this.container.style.setProperty("--map-pad-right", `${padding.right}px`);
-    if (first && this.scene.kind === "city") this.fit(CITY, 0);
+    if (first && this.scene.kind === "city" && !this.wanted) this.fit(CITY, 0);
+  }
+
+  // --- Açılış -----------------------------------------------------------------------
+
+  /** Harita kurulur kurulmaz çağrılır: saat geriye alınır, kamera suyun üstüne iner. Zemin inince çekim başlar. */
+  open(plan: OpeningPlan, began: () => void, done: () => void) {
+    this.wanted = { plan, began, done, rolling: false };
+    if (plan.kind !== "still") clock.show(plan.from);
+    this.reveal = 0;
+    // Sahne hiç gelmezse (eski cihaz, kopuk bağlantı) ekran ilk karede kalmasın.
+    setTimeout(() => this.wanted && !this.wanted.rolling && this.endOpening(), 9000);
+  }
+
+  /** Dokunan beklemez. */
+  hurry() {
+    if (this.shot?.resting) this.endOpening();
+    else this.shot?.skip();
+  }
+
+  /** Kamera ve saat kullanıcıya geçer; bakış olduğu yerde kalır. */
+  endOpening() {
+    const { wanted, shot } = this;
+    this.wanted = this.shot = null;
+    if (!wanted) return;
+    if (shot) shot.end();
+    else clock.goLive();
+    this.reveal = 1;
+    this.dirty = true;
+    if (!wanted.rolling) wanted.began();
+    if (!shot?.resting) wanted.done();
+    if (!shot && this.ready) this.fitScene(0, true);
+    // Panel alttan gelince Kız Kulesi onun üstünde kalsın.
+    else if (shot && this.portrait && this.vacant) this.overlook(800);
+  }
+
+  private prepareShot() {
+    const { wanted, stage } = this;
+    if (!wanted || !stage || this.shot) return;
+    this.shot = new OpeningShot(
+      {
+        map: this.map,
+        stage,
+        tall: () => this.container.clientHeight,
+        padding: () => this.openingPadding(),
+        reveal: (k) => {
+          this.reveal = k;
+        },
+        ready: () => this.net !== null && this.fleet !== null,
+      },
+      wanted.plan,
+      wanted.done,
+    );
+  }
+  /** Uzun ekranda öndeki kıyı aşağıda kalsın, gökyüzüne yer açılsın. */
+  private openingPadding() {
+    const h = this.container.clientHeight;
+    return { left: 0, right: 0, top: this.portrait ? Math.round(h * 0.18) : Math.round(h * 0.06), bottom: 0 };
   }
 
   setPicking(on: boolean) {
@@ -492,6 +564,8 @@ export class MapController {
     this.stopModes();
     this.stopAlive();
     this.stopLang();
+    clearTimeout(this.settling);
+    this.wanted = this.shot = null;
     this.leave();
     cancelAnimationFrame(this.frame);
     this.ready = false;
@@ -540,7 +614,10 @@ export class MapController {
     this.placeCrowd();
     this.applyScene(false);
     // Sayfa doğrudan bir yerle açıldıysa kamera sahne gelince yaklaşır.
-    if (this.stage && (this.scene.kind === "explore" || (this.scene.kind === "place" && landmarkOf(this.scene.place.id)))) this.fitScene(1800, true);
+    this.prepareShot();
+    if (this.shot) {
+      // Kamera açılış çekiminin.
+    } else if (this.stage && (this.scene.kind === "explore" || (this.scene.kind === "place" && landmarkOf(this.scene.place.id)))) this.fitScene(1800, true);
     else if (this.stage && this.vacant && this.portrait && !this.touched) this.overlook(3400);
     // Kendi şehrimiz varken haritanın kutu binaları çizilmez.
     this.map.setLayoutProperty("building-3d", "visibility", this.stage ? "none" : "visible");
@@ -557,6 +634,32 @@ export class MapController {
 
   private solidHit(x: number, y: number): Hit3D | null {
     return this.stage?.pick(x, y) ?? null;
+  }
+
+  private beats: number[] = [];
+  private beat = 0;
+  /**
+   * Akıcılığı kollar: art arda kareler yavaşsa önce haleyi, sonra uzak binaları ve ekran keskinliğini kısar.
+   * Yalnızca harita her karede çizilirken ölçer; duran haritada seyrek kare olağandır.
+   */
+  private pace(now: number) {
+    const gap = now - this.beat;
+    this.beat = now;
+    const { stage } = this;
+    if (!stage || stage.quality === 0 || stage.fps < 45 || gap > 400) {
+      this.beats.length = 0;
+      return;
+    }
+    this.beats.push(gap);
+    if (this.beats.length < 45) return;
+    const typical = [...this.beats].sort((a, b) => a - b)[28];
+    this.beats.length = 0;
+    if (typical < (layout() === "wide" ? 21 : 30)) return;
+    stage.quality--;
+    if (stage.quality === 0) {
+      stage.city.spare = true;
+      this.map.setPixelRatio(Math.min(this.map.getPixelRatio(), 1.4));
+    }
   }
 
   /** Araçlar kıpırdamasa da martı, yağmur ve ışıklar için haritayı gerektiği kadar tazeler. */
@@ -802,6 +905,69 @@ export class MapController {
     this.voyage?.run.finish(false);
   }
 
+  // --- Yazılar ----------------------------------------------------------------------
+
+  /** Manzaraya bakılıyor: harita yatık. */
+  private get scenic() {
+    return this.map.getPitch() > 38;
+  }
+  private hushed = false;
+  private hushKey = "";
+  private settling = 0;
+
+  /**
+   * Manzarada yazı azdır: kamera kıpırdarken yalnız simge yapıların adı kalır, durunca da ötekiler ancak
+   * yaklaşınca belirir. Düz haritada semt adları yön bulmak için hep durur.
+   */
+  private hush(moving: boolean) {
+    if (!this.ready) return;
+    clearTimeout(this.settling);
+    if (!moving && this.hushed) {
+      this.settling = window.setTimeout(() => {
+        this.hushed = false;
+        this.applyHush();
+      }, 260);
+      return;
+    }
+    if (moving) this.hushed = true;
+    this.applyHush();
+  }
+
+  private applyHush() {
+    const { scenic, hushed } = this;
+    const key = `${scenic}${hushed}`;
+    if (key === this.hushKey || !this.ready) return;
+    this.hushKey = key;
+    this.dirty = true;
+    /** Bu zumdan yakında belirir; `false` hiç görünmez. */
+    const from = (zoom: number | false, most = 1) => (zoom === false ? 0 : zoom <= 0 ? most : ["interpolate", ["linear"], ["zoom"], zoom, 0, zoom + 0.6, most]);
+    const looks: [layer: string, flat: unknown, tilted: unknown, move: unknown][] = [
+      ["label-road", 1, from(15.8), 0],
+      ["label-small", 1, from(15.2), scenic ? 0 : 0.6],
+      ["label-suburb", 1, from(14.9, 0.85), scenic ? 0 : 1],
+      ["label-town", 1, 0, scenic ? 0 : 1],
+      ["label-water", 1, 0, scenic ? 0 : 1],
+      ["label-water-line", 1, 0, scenic ? 0 : 1],
+      ["stops-label", 1, from(16.1), 0],
+      ["stops-major-label", 1, from(15.4), 0],
+      ["rail-badges", 1, 0, scenic ? 0 : 1],
+    ];
+    for (const [layer, flat, tilted, move] of looks) this.map.setPaintProperty(layer, "text-opacity", (hushed ? move : scenic ? tilted : flat) as never);
+    this.fadeStops();
+  }
+
+  /** Durak halkaları: sahne kalabalıksa silik, manzarada ancak yakında. */
+  private fadeStops() {
+    const { scene } = this;
+    const busy = scene.kind === "city" ? 1 : scene.kind === "line" ? 0.35 : 0.55;
+    const calm = this.scenic && this.roaming();
+    for (const [layer, from] of [["stops", calm ? 15.6 : 13.2], ["stops-major", calm ? 15 : 11.3], ["stops-mini", calm ? 16 : 15]] as const) {
+      const fade = ["interpolate", ["linear"], ["zoom"], from, 0, from + 0.6, busy] as never;
+      this.map.setPaintProperty(layer, "circle-opacity", fade);
+      this.map.setPaintProperty(layer, "circle-stroke-opacity", fade);
+    }
+  }
+
   /** Yolculukta sokak adları ve ilgisiz duraklar gizlenir; sahne aracın ve şehrin. */
   private roadNames(on: boolean) {
     for (const layer of ["label-road", "label-small", "label-suburb", "stops", "stops-mini", "stops-major", "stops-label", "stops-major-label"]) {
@@ -854,11 +1020,9 @@ export class MapController {
 
   // --- Hazırlık ---------------------------------------------------------------------
 
-  /** Ağ ile hat sözlüğü bir araya gelince bir kez: grupları ayırır, çizgileri toplar. */
-  private prepare() {
-    const { net } = this;
-    if (!net || !this.stops.length) return;
-    this.groupOf = Uint8Array.from(net.codes, (id) => GROUPS.indexOf(groupOfLine(id)));
+  /** Ağ inince bir kez; ağır hesabı arka plan işçisi yapmıştır. */
+  private prepare(net: Network, drawing: Drawing) {
+    this.groupOf = drawing.groupOf;
     this.fleet = new Fleet(net, this.groupOf);
     this.body = new Uint8Array(net.codes.length * 3);
     this.wake = new Uint8Array(net.codes.length * 3);
@@ -866,42 +1030,17 @@ export class MapController {
     this.flowData = {};
     this.railData = null;
     this.crossings = null;
-
-    const inGroup = (group: Group) => {
-      const index = GROUPS.indexOf(group);
-      return (p: number) => this.groupOf[net.lineOf[p]] === index;
-    };
-    const trips = weekdayTrips(net);
-    this.flows = Object.fromEntries(
-      STREET_GROUPS.map((g) => [g, streetFlows(net, trips, inGroup(g))]),
-    ) as Record<StreetGroup, StreetFlows>;
-    const all = Array.from(net.lineOf.keys());
-    const piers = this.stops.filter((s) => s.kind === "ferry");
-    this.lanes = ferryLanes(net, all.filter(inGroup("ferry")), trips, piers);
-
-    // Marmaray'ın kısa seferleri ayrı hat kaydı; haritada aynı çizgi, tek rozet.
-    const isRail = inGroup("rail");
-    const byName = new Map<string, number[]>();
-    for (let p = 0; p < net.lineOf.length; p++) {
-      if (!isRail(p)) continue;
-      const line = lineOf(net.codes[net.lineOf[p]]);
-      const key = `${line.code}|${line.color}`;
-      byName.set(key, [...(byName.get(key) ?? []), p]);
-    }
-    const drawn = [...byName.values()].map((patterns) => distinctPatterns(net, patterns));
-    const chosen = drawn.flat();
-    this.railPaths = gatherPaths(net, chosen);
-    const vertices: number[] = [];
-    for (const p of chosen) {
-      for (let k = net.offsets[p]; k < net.offsets[p + 1]; k++) vertices.push(net.lineOf[p]);
-    }
-    this.railLine = Uint32Array.from(vertices);
-    this.badges = drawn.flatMap((patterns) => this.badgesFor(net, patterns[0]));
+    this.flows = drawing.flows;
+    this.lanes = drawing.lanes;
+    this.railPaths = drawing.rail;
+    this.railLine = drawing.railLine;
+    this.badges = drawing.badges.flatMap((pattern) => this.badgesFor(net, pattern));
     if (this.ready) {
       this.setData("rail-badges", this.badges);
       this.applyMask();
-      this.applyStops();
       this.placeRibbons();
+      this.applyStopFilter();
+      if (this.stops.length) this.applyStops();
     }
     this.dirty = true;
   }
@@ -914,8 +1053,9 @@ export class MapController {
     const id = net.codes[net.lineOf[pattern]];
     const paint = paintOf(id);
     const steps = last - first > 60 ? [0, 0.35, 0.65, 1] : [0, 1];
-    return steps.map((r) => {
+    return steps.flatMap((r) => {
       const k = first + Math.round((last - first) * r);
+      if (underSea(net.lonlat[k * 2], net.lonlat[k * 2 + 1])) return [];
       const end = r === 0 || r === 1;
       return {
         type: "Feature",
@@ -927,7 +1067,7 @@ export class MapController {
           rank: end ? 0 : 1,
         },
         geometry: { type: "Point", coordinates: [net.lonlat[k * 2], net.lonlat[k * 2 + 1]] },
-      };
+      } as Feature;
     });
   }
 
@@ -1430,12 +1570,7 @@ export class MapController {
     this.labelled = stops.map((f) => f.properties!.id as number);
     this.paints = paints;
 
-    const busy = scene.kind === "city" ? 1 : scene.kind === "line" ? 0.35 : 0.55;
-    for (const [layer, from] of [["stops", 13.2], ["stops-major", 11.3], ["stops-mini", 15]] as const) {
-      const fade = ["interpolate", ["linear"], ["zoom"], from, 0, from + 0.6, busy] as never;
-      this.map.setPaintProperty(layer, "circle-opacity", fade);
-      this.map.setPaintProperty(layer, "circle-stroke-opacity", fade);
-    }
+    this.fadeStops();
     const names = scene.kind === "line" ? "none" : "visible";
     this.map.setLayoutProperty("stops-label", "visibility", names);
     this.map.setLayoutProperty("stops-major-label", "visibility", names);
@@ -1633,16 +1768,17 @@ export class MapController {
     return scene.kind === "city" || (scene.kind === "plan" && !scene.from && !scene.to);
   }
 
-  /** Dar ekranda açılış: Sarayburnu'nun üstünden Boğaz'a bakış. Bütün şehir oraya sığınca yarısı deniz olurdu. */
+  /** Dar ekranda boş harita: açılışın durduğu kare, Kız Kulesi'nin üstünden yarımada. */
   private overlook(duration: number) {
-    this.stage?.expect({ lon: 28.9835, lat: 41.0186 });
-    const camera = { center: [28.9835, 41.0186] as Position, zoom: 14.35, pitch: 72, bearing: 24, padding: this.padding };
-    if (duration && !reducedMotion()) this.map.flyTo({ ...camera, duration, curve: 1.2, essential: true });
+    const h = this.container.clientHeight;
+    const camera = { ...goldenView(h), padding: { left: 0, right: 0, top: 0, bottom: Math.round(h * 0.03) } };
+    if (duration && !reducedMotion()) this.map.easeTo({ ...camera, duration, essential: true });
     else this.map.jumpTo(camera);
   }
 
   private fitScene(duration: number, force = false) {
     const { scene } = this;
+    if (this.shot || this.wanted) return;
     this.touched = false;
     if (this.vacant && this.portrait && this.stage && this.canTilt) {
       this.overlook(duration && 2000);
@@ -1702,15 +1838,28 @@ export class MapController {
     for (const [layer, property, value] of basemapPaint(k, snow)) {
       this.map.setPaintProperty(layer, property as never, value as never);
     }
-    this.map.setSky(skyAt(k, this.stage ? horizonAt(clock.now()) : undefined));
+    this.tintSky(true);
     this.stage?.setGround(mixRgb(NIGHT.water, DAY.water, k), mixRgb(snow > 0.5 ? "#26333C" : NIGHT.land, snow > 0.5 ? "#FBFDFE" : DAY.land, k));
-    this.placeRibbons();
+    if (flipped) this.placeRibbons();
     this.container.dataset.mapLight = k < 0.5 ? "night" : "day";
     if (flipped) this.hideTip(); // ipucundaki rozetin rengi değişti
     if (flipped) this.paintField();
     this.paintRoute();
     this.dirty = true;
     this.lightListeners.forEach((f) => f(k));
+  }
+
+  private horizon = "";
+  private tinted = 0;
+  /** Ufkun pusu gökyüzüyle aynı renkte: gün ışığı değişmese de güneş yükseldikçe değişir. */
+  private tintSky(force = false) {
+    const now = performance.now();
+    if (!force && now - this.tinted < 180) return;
+    this.tinted = now;
+    const color = this.stage ? horizonAt(clock.now()) : "";
+    if (!force && color === this.horizon) return;
+    this.horizon = color;
+    this.map.setSky(skyAt(this.light, color || undefined));
   }
 
   private paintRoute() {
@@ -1782,9 +1931,20 @@ export class MapController {
     this.frame = requestAnimationFrame(this.loop);
     const t = clock.now();
     this.applyLight(daylight(t));
+    this.tintSky();
     this.voyage?.run.step();
+    if (this.shot && this.wanted) {
+      if (!this.wanted.rolling && this.stage!.city.grounded) {
+        this.wanted.rolling = true;
+        this.shot.begin();
+        this.wanted.began();
+      }
+      this.shot.step();
+      if (!this.net) this.stage!.drawTraffic(null, null, NOT_SOLID, this.wake);
+    }
     if (this.drawing) this.paintRoute();
     this.breathe(t);
+    this.pace(performance.now());
 
     // Bir semte bakarken ağ geri çekilir ama kaybolmaz; araçlar yolsuz görünmesin.
     const wantedOpacity = this.scene.kind === "place" ? 0.55 : this.scene.kind === "explore" ? 0.16 : this.roaming() ? 1 : 0;
@@ -1923,13 +2083,15 @@ export class MapController {
     const fade = at([[13, 1], [15, 0.75 - 0.15 * this.light], [17, 0.45]], zoom);
     // Beş ağ birden açıkken karayolu geri çekilir ki raylı omurga okunabilsin.
     const behindRail = on.has("rail") ? at([[10, 0.72], [13, 0.9]], zoom) : 1;
+    // Açılışta önce ana damarlar kalınlaşır, sonra kılcallar belirir.
+    const { reveal } = this;
     const strength: Record<StreetGroup, number> = {
       minibus: on.has("bus") ? at([[12.6, 0], [13.6, 0.4], [15, 0.6]], zoom) : behindRail,
       bus: behindRail,
       metrobus: 1,
     };
     for (const group of STREET_GROUPS) {
-      const opacity = this.networkOpacity * strength[group] * fade;
+      const opacity = this.networkOpacity * strength[group] * fade * reveal;
       if (!on.has(group) || opacity < 0.01) continue;
       layers.push(
         new LineLayer({
@@ -1938,7 +2100,7 @@ export class MapController {
           parameters: ALWAYS,
           data: this.streetData(group, flows[group]),
           widthUnits: "pixels",
-          widthScale: at([[9, 1.5], [11, 2.6], [13, 4.6], [15, 8], [17, 15]], zoom) * STREET_LOOK[group].width,
+          widthScale: at([[9, 1.5], [11, 2.6], [13, 4.6], [15, 8], [17, 15]], zoom) * STREET_LOOK[group].width * (0.35 + 0.65 * reveal) * (this.scenic ? 0.62 : 1),
           widthMinPixels: 0.6,
           opacity,
         } as never),
@@ -1952,7 +2114,7 @@ export class MapController {
       widthUnits: "pixels",
       jointRounded: true,
       capRounded: true,
-      opacity: this.networkOpacity,
+      opacity: this.networkOpacity * reveal,
     };
     if (on.has("ferry")) {
       layers.push(
@@ -1962,7 +2124,7 @@ export class MapController {
           data: lanes as never,
           getColor: mixRgb(NIGHT.ferry, DAY.ferry, this.light),
           getWidth: at([[9, 1], [12, 1.7], [15, 2.6]], zoom),
-          opacity: this.networkOpacity * 0.72,
+          opacity: this.networkOpacity * 0.72 * reveal,
         } as never),
       );
     }
@@ -1987,7 +2149,8 @@ export class MapController {
   /** Sefer arttıkça belirginleşen sokaklar. Renkler ışık değişince bir kez hesaplanır. */
   private streetData(group: StreetGroup, flows: StreetFlows): object {
     const known = this.flowData[group];
-    if (known?.light === this.light) return known.data;
+    // Açılışta ışık her karede değişir; yüz bin parçayı her seferinde boyamak yerine birkaç basamak yeter.
+    if (known && Math.abs(known.light - this.light) <= (this.shot && !this.shot.resting ? 0.3 : 0)) return known.data;
     const color = mixRgb(groupColor(group, NIGHT), groupColor(group, DAY), this.light);
     const [low, day, night, curve] = STREET_LOOK[group].alpha;
     const high = night + (day - night) * this.light;
@@ -2198,7 +2361,7 @@ export class MapController {
   /** Aracın üstünde hat kodu; kodu olmayan vapurda gittiği yer. */
   private drawCodes(layers: unknown[], zoom: number) {
     // Tek hat seçiliyken kodu her araca yazmak gürültü olur.
-    if (this.voyage || zoom < CODE_ZOOM || this.scene.kind === "line" || !this.codeFontReady) return;
+    if (this.voyage || this.hushed || zoom < (this.scenic ? 15.7 : CODE_ZOOM) || this.scene.kind === "line" || !this.codeFontReady) return;
     const raised = this.solid(zoom, !this.roaming()).size > 0;
     const net = this.net!;
     const codes: { text: string; position: [number, number, number]; rise: number }[] = [];
@@ -2211,6 +2374,7 @@ export class MapController {
         const pattern = squad.patterns[i];
         const text = lineOf(net.codes[net.lineOf[pattern]]).code || net.signs[pattern];
         const spot: Position = [squad.positions[i * 3], squad.positions[i * 3 + 1]];
+        if (name === "rail" && underSea(...spot)) continue;
         // Aynı yere düşen iki kod okunmaz; önce gelen yazılır.
         const { x, y } = this.map.project(spot);
         const room = 14 + text.length * 4;

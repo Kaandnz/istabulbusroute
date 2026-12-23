@@ -40,9 +40,15 @@ export interface Index {
   placeById: Map<string, Place>;
 }
 
+/** İnmesi hemen başlar; açılmasını, açılış çekimi yola çıkınca ana sayfa ister. */
+const files = {
+  index: start.then(({ base }) => readFile(base, "index")),
+  network: start.then(({ base }) => readFile(base, "network")),
+};
+for (const file of Object.values(files)) file.catch(() => {});
+
 export async function loadIndex(): Promise<Index> {
-  const { base } = await start;
-  const text = new TextDecoder().decode(await readFile(base, "index"));
+  const text = new TextDecoder().decode(await files.index);
   give({ give: "index", value: text });
   const raw = JSON.parse(text) as RawIndex;
   const lines = raw.lines.map(([id, code, name, mode, color, operator, source, note, weekdayTrips]) => ({ id, code, name, mode, color, operator, source, note, weekdayTrips }));
@@ -60,12 +66,14 @@ export async function loadIndex(): Promise<Index> {
 }
 
 export async function loadNetwork(): Promise<Network> {
-  const { base } = await start;
-  const file = await readFile(base, "network");
+  const file = await files.network;
   // İşçi kendi kopyasıyla çalışır; ikinci kez indirmek yerine bellekten kopyalanır.
   give({ give: "network", value: file.slice(0) });
   return parseNetwork(file);
 }
+
+/** Ağın çizgileri; hesabı işçi yapar. Önce dizin ve ağ verilmiş olmalı. */
+export const loadDrawing = () => ask("drawing", []);
 
 export async function loadTables(): Promise<{ fares: Fares; crowding: Record<string, Partial<Record<Service, number[]>>> }> {
   const { base } = await start;

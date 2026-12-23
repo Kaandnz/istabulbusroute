@@ -1,22 +1,10 @@
 /** Hat kimliğinden kod, renk ve türe giden tek sözlük. Rozetler, tabela ve harita bunu kullanır. */
 import { DAY, NIGHT, type Palette } from "./palette";
 import { t } from "./i18n";
+import { GROUP_OF, GROUPS } from "./groups";
 import type { Group, LineInfo, Mode } from "./types";
 
-export const GROUP_OF: Record<Mode, Group> = {
-  bus: "bus",
-  metrobus: "metrobus",
-  metro: "rail",
-  tram: "rail",
-  funicular: "rail",
-  cable: "rail",
-  train: "rail",
-  ferry: "ferry",
-  minibus: "minibus",
-  dolmus: "minibus",
-};
-
-export const GROUPS: Group[] = ["bus", "metrobus", "rail", "ferry", "minibus"];
+export { GROUP_OF, GROUPS };
 
 const GROUP_NAMES: Record<Group, string> = {
   bus: "Otobüs",

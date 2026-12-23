@@ -34,6 +34,8 @@ import {
   SHADOW_VERTEX,
   SHORE_FRAGMENT,
   SHORE_VERTEX,
+  SKIRT_FRAGMENT,
+  SKIRT_VERTEX,
   TREE_FRAGMENT,
   TREE_SHADOW_VERTEX,
   TREE_VERTEX,
@@ -47,10 +49,11 @@ export const CITY_ZOOM = 14.2;
 export const SHADE_LAYER = 1;
 const CITY_TILE_ZOOM = 14;
 
-/** İki işçi, tek sıra: önce en yakın karo. */
+/** İki işçi, tek sıra: önce en yakın karo. Her işçi birkaç karoyu birden bekler; çoğu zaman ağda geçer. */
+const SLOTS = 4;
 class Pool {
   private workers = Array.from({ length: 2 }, () => new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" }));
-  private idle = [...this.workers];
+  private idle = Array.from({ length: SLOTS }, () => this.workers).flat();
   private queue: { job: TileJob; done: (result: unknown) => void; wanted: () => boolean }[] = [];
   private running = new Map<number, (result: unknown) => void>();
   private next = 1;
@@ -105,6 +108,11 @@ class TileSet<T> {
     private job: () => Pick<TileJob, "url" | "cleared" | "trees">,
   ) {}
   private wanted = new Set<string>();
+
+  /** Son istenen listenin en yakın `n` karosu indi mi. */
+  near(n: number): boolean {
+    return [...this.wanted].slice(0, n).every((key) => this.tiles.has(key) && this.tiles.get(key) !== "loading");
+  }
 
   /** @returns hâlâ inen karo var mı */
   show(list: { z: number; x: number; y: number }[], now: number): boolean {
@@ -169,10 +177,12 @@ export class City {
     uSun: u(vec()), uSunColor: u(vec()), uAmbient: u(vec()), uHorizon: u(vec()), uZenith: u(vec()), uFog: u(vec()),
     uNight: u(0), uLit: u(0), uSnow: u(0), uTime: u(0), uWind: u(0), uMpp: u(1), uGrow: u(0), uReach: u(2600),
     uCenter: u(new Vector2()), uShift: u(new Vector2()), uShadow: u(0.2), uLamp: u(0), uSize: u(8),
+    uMoon: u(vec()), uMoonlight: u(0),
     uWater: u(vec()), uEye: u(vec()), uGlint: u(1), uWide: u(60), uNear: u(1000), uTilt: u(0),
   }; // prettier-ignore
   private building: ShaderMaterial;
   private buildingShadow: ShaderMaterial;
+  private skirt: ShaderMaterial;
   private tree: ShaderMaterial;
   private treeShadow: ShaderMaterial;
   private lamp: ShaderMaterial;
@@ -186,6 +196,21 @@ export class City {
   /** Kameranın birazdan varacağı yer; binaları önceden iner. */
   soon: [number, number] | null = null;
   private loading = false;
+  /** Açılış bakışında binalar kameranın önüne değil, karşı kıyıya kurulur. */
+  focus: [number, number] | null = null;
+  /** Zayıf cihaz: daha az karo. */
+  spare = false;
+  /** Deniz ve kara ilk kez yerine oturdu mu. */
+  grounded = false;
+  /** Görünen bina karoları indi mi. */
+  built = false;
+  private asked = 0;
+  private at: [number, number] = [0, 0];
+  private gliding = false;
+  private placed = false;
+  get eye(): Vector3 {
+    return this.uniforms.uEye.value;
+  }
 
   constructor(
     private url: () => string | null,
@@ -208,6 +233,7 @@ export class City {
     };
     this.building = make(BUILDING_VERTEX, BUILDING_FRAGMENT, {}, { uAge: u(9) });
     this.buildingShadow = make(SHADOW_VERTEX, SHADOW_FRAGMENT, once, { uAge: u(9) });
+    this.skirt = make(SKIRT_VERTEX, SKIRT_FRAGMENT, { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide }, { uAge: u(9) });
     this.tree = make(TREE_VERTEX, TREE_FRAGMENT, { vertexColors: true }, { uAge: u(9) });
     this.treeShadow = make(TREE_SHADOW_VERTEX, SHADOW_FRAGMENT, once, { uAge: u(9) });
     this.plainShadow = make(PLAIN_SHADOW_VERTEX, SHADOW_FRAGMENT, once);
@@ -243,7 +269,7 @@ export class City {
     const place = (g: BufferGeometry, material: ShaderMaterial, order: number) => {
       const mesh = new Mesh(g, material);
       mesh.renderOrder = order;
-      if (material === this.buildingShadow || material === this.treeShadow) mesh.layers.set(SHADE_LAYER);
+      if (material === this.buildingShadow || material === this.treeShadow || material === this.skirt) mesh.layers.set(SHADE_LAYER);
       // Malzeme ortak, yaş karoya özel: çizimden hemen önce yazılır.
       mesh.onBeforeRender = () => {
         material.uniforms.uAge.value = performance.now() / 1000 - entry.born;
@@ -261,6 +287,17 @@ export class City {
       g.setIndex(new BufferAttribute(tile.index, 1));
       g.boundingSphere = bounds;
       if (!this.small) place(g, this.buildingShadow, 0);
+      const s = new BufferGeometry();
+      const [at, dark] = [new Float32Array(tile.skirt.length), new Float32Array(tile.skirt.length / 3)];
+      for (let i = 0; i < dark.length; i++) {
+        at.set([tile.skirt[i * 3], tile.skirt[i * 3 + 1], 0], i * 3);
+        dark[i] = tile.skirt[i * 3 + 2];
+      }
+      s.setAttribute("position", new BufferAttribute(at, 3));
+      s.setAttribute("aDark", new BufferAttribute(dark, 1));
+      s.setIndex(new BufferAttribute(tile.skirtIndex, 1));
+      s.boundingSphere = bounds;
+      place(s, this.skirt, 1);
       place(g, this.building, 2);
     }
     for (const kind of [0, 1]) {
@@ -345,7 +382,7 @@ export class City {
   }
 
   /** @returns istenen kare hızı */
-  update(f: Frame, light: Light, water: Color, fog: Color, snow: number, wind: number, viewHeight: number): number {
+  update(f: Frame, light: Light, water: Color, fog: Color, snow: number, wind: number, distance: number): number {
     const U = this.uniforms;
     const put = (to: { value: Vector3 }, c: Color) => to.value.set(c.r, c.g, c.b);
     U.uSun.value.copy(light.dir);
@@ -355,6 +392,8 @@ export class City {
     put(U.uZenith, light.zenith);
     put(U.uWater, water);
     put(U.uFog, fog);
+    U.uMoon.value.copy(light.moon);
+    U.uMoonlight.value = light.moonlight;
     U.uNight.value = f.night;
     U.uLit.value = light.lit;
     U.uSnow.value = snow;
@@ -366,7 +405,7 @@ export class City {
     U.uShadow.value = light.shadow;
     U.uGlint.value = clamp((light.altitude + 6) / 8, 0.12, 1);
     // Kameranın yeri: bakış noktasından geriye ve yukarıya
-    const away = viewHeight * 1.5 * f.mpp;
+    const away = distance * f.mpp;
     const [p, b] = [(f.pitch * Math.PI) / 180, (f.bearing * Math.PI) / 180];
     U.uEye.value.set(f.center[0] - Math.sin(b) * Math.sin(p) * away, f.center[1] - Math.cos(b) * Math.sin(p) * away, Math.cos(p) * away);
 
@@ -382,21 +421,38 @@ export class City {
     U.uWide.value = Math.min(steps([[9, 9], [12, 15], [14, 26], [16, 60], [18, 120]], f.zoom) * f.mpp, 260);
     this.loading = this.near.show(this.around(f.center, wz, near, 30), f.time);
     this.loading = this.far.show(this.around(f.center, Math.max(5, wz - 3), near * 7, 16), f.time) || this.loading;
+    this.asked ||= f.time;
+    // Karo servisi yavaşsa şehir sonsuza dek beklemesin.
+    this.grounded ||= (this.near.near(5) && this.far.near(9)) || f.time - this.asked > 6;
     if (f.motion) fps = f.zoom > 12 ? 24 : 14;
 
     // Şehir
     const grow = smooth(CITY_ZOOM, CITY_ZOOM + 0.7, f.zoom);
     U.uGrow.value = grow;
-    const reach = this.small ? 1700 : clamp(2100 + f.pitch * 18, 2100, 3300);
+    const reach = this.small ? (this.spare ? 1700 : 1700 + 500 * smooth(55, 72, f.pitch)) : clamp(2100 + f.pitch * 18, 2100, this.spare ? 2600 : 3300);
     U.uReach.value = reach;
     // Eğik bakışta ekranın çoğu ilerisi: merkez bakış yönüne kaydırılır.
     const ahead = Math.sin(p) * Math.min(reach * 0.32, 700 * f.mpp * 0.5);
-    const focus: [number, number] = [f.center[0] + Math.sin(b) * ahead, f.center[1] + Math.cos(b) * ahead];
+    const seen: [number, number] = this.focus ?? [f.center[0] + Math.sin(b) * ahead, f.center[1] + Math.cos(b) * ahead];
+    // Odak bir yerden öbürüne kayarak geçer; binalar bir anda silinip dikilmez.
+    if (this.focus || this.gliding) {
+      this.gliding = true;
+      const k = f.motion && this.placed ? 0.05 : 1;
+      this.at[0] += (seen[0] - this.at[0]) * k;
+      this.at[1] += (seen[1] - this.at[1]) * k;
+      if (!this.focus && Math.hypot(seen[0] - this.at[0], seen[1] - this.at[1]) < 30) this.gliding = false;
+    } else this.at = seen;
+    this.placed = true;
+    const focus = this.at;
     U.uCenter.value.set(...focus);
     this.blocks.visible = grow > 0;
-    const tiles = grow > 0 ? this.around(focus, CITY_TILE_ZOOM, reach, this.small ? 7 : 16) : [];
+    const tiles = grow > 0 ? this.around(focus, CITY_TILE_ZOOM, reach, this.small ? (this.spare ? 7 : 10) : 16) : [];
     if (this.soon) for (const t of this.around(this.soon, CITY_TILE_ZOOM, 900, 4)) if (!tiles.some((x) => x.x === t.x && x.y === t.y)) tiles.push(t);
-    if (tiles.length) this.loading = this.city.show(tiles, f.time) || this.loading;
+    if (tiles.length) {
+      const busy = this.city.show(tiles, f.time);
+      this.built = !busy;
+      this.loading = busy || this.loading;
+    }
     if (grow > 0) {
       if (grow < 1 || f.time - this.youngest < 2) fps = 60;
       U.uLamp.value = clamp(light.lit * 2.4) * f.night * grow;
@@ -420,7 +476,7 @@ export class City {
   dispose() {
     this.pool.stop();
     for (const scene of [this.sea, this.town]) scene.traverse((o) => (o as Mesh).geometry?.dispose());
-    for (const m of [this.building, this.buildingShadow, this.tree, this.treeShadow, this.lamp, this.plainShadow]) m.dispose();
+    for (const m of [this.skirt, this.building, this.buildingShadow, this.tree, this.treeShadow, this.lamp, this.plainShadow]) m.dispose();
     for (const pair of Object.values(this.waters)) {
       pair.water.dispose();
       pair.shore.dispose();

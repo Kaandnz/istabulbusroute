@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useBack } from "./back";
 import {
   type Index,
+  loadDrawing,
   loadAround,
   loadIndex,
   loadLine,
@@ -40,6 +41,8 @@ import { useLayout } from "./layout";
 import { MapController } from "./map/MapController";
 import type { VoyageStep } from "./map/voyage";
 import type { Network } from "./map/network";
+import { lift, opening, useOpening } from "./opening";
+import { Where } from "./components/Where";
 import { go, goBack, href, useRoute } from "./route";
 import { colorOf, groupOfLine, labelOf, lineOf } from "./lines";
 import { startLive, useLive } from "./live";
@@ -224,25 +227,64 @@ export function App() {
       document.querySelector("meta[name=theme-color]")?.setAttribute("content", k >= 0.5 ? "#cfdfe4" : "#0d151a");
     });
     setMap(controller);
+    const { plan } = opening;
+    if (plan.kind === "none") lift(500);
+    else {
+      controller.open(
+        plan,
+        () => {
+          lift(plan.kind === "full" ? 1300 : 700);
+          opening.set("oynuyor");
+        },
+        // İkinci gelişte ekran hemen kullanıma açılır; ilk gelişte manzara ve tek soru kalır.
+        () => {
+          const over = plan.kind === "short" || hurried;
+          opening.set(over ? "bitti" : "duruldu");
+          if (over) controller.endOpening();
+        },
+      );
+    }
+    let hurried = false;
+    /** Dokunan, yazan, kaydıran beklemez. Aramaya dokunduysa onu `Where` karşılar. */
+    const touch = (e: Event) => {
+      if (opening.get() === "bitti") return stop();
+      if ((e.target as Element | null)?.closest?.(".where")) return;
+      hurried = true;
+      if (opening.get() === "duruldu") {
+        opening.set("bitti");
+        controller.endOpening();
+      } else controller.hurry();
+    };
+    const kinds = ["pointerdown", "keydown", "wheel"] as const;
+    const stop = () => kinds.forEach((kind) => removeEventListener(kind, touch, true));
+    kinds.forEach((kind) => addEventListener(kind, touch, { capture: true, passive: true }));
     const fail = () => setFailed(true);
-    const index = loadIndex().then((i) => {
+    // Açılışta sıra manzaranın: dosyalar inerken işlenmez, arayüz ancak kamera durulunca kurulur.
+    const rolling = opening.after("bekliyor");
+    const settled = opening.after("oynuyor");
+    const index = rolling.then(loadIndex);
+    index.then(async (i) => {
+      await settled;
       setIndex(i);
       controller.setStops(i.stops);
-    });
+    }, fail);
     // Ağın renkleri hat dizininden gelir; ikisi birlikte inse de önce dizin işlenir.
-    Promise.all([loadNetwork(), index]).then(([n]) => {
+    index.then(loadNetwork).then(async (n) => {
+      controller.setNetwork(n, await loadDrawing());
+      await settled;
       setNet(n);
-      controller.setNetwork(n);
       // Yol tarifi ilk soruda hazır olsun; ana ekrana eklenmişse aramayı da indir ki internetsiz çalışsın.
       setTimeout(() => {
         warm("routes");
         if (matchMedia("(display-mode: standalone)").matches) warm("venues");
       }, 1500);
-      clock.sweepIn();
     }, fail);
     loadMeta().then(setMeta, () => {});
     startLive();
-    return () => controller.destroy();
+    return () => {
+      stop();
+      controller.destroy();
+    };
   }, []);
 
   useEffect(() => {
@@ -305,6 +347,7 @@ export function App() {
   }, [map, scene]);
 
   // Araçtayken ve turda paneller çekilir, harita bütün ekranı alır.
+  const intro = useOpening();
   const cinema = (trip !== null && trip.stage !== "arrived") || touring !== null;
   useEffect(() => {
     document.documentElement.dataset.cinema = String(cinema);
@@ -428,6 +471,24 @@ export function App() {
   return (
     <>
       <div ref={host} className="map" />
+      {intro === "duruldu" && (
+        <Where
+          onOpen={() => {
+            opening.set("bitti");
+            map?.endOpening();
+            if (route.view !== "plan") go({ view: "plan", from: null, to: null });
+            // Panel yerine oturunca arama açılsın; hat dizini daha işleniyorsa bekler.
+            let tries = 0;
+            const knock = setInterval(() => {
+              const field = document.querySelector<HTMLElement>(phone ? ".field-tap" : ".fields .field:nth-of-type(2) :is(input, .field-tap)");
+              if (!field && ++tries < 60) return;
+              clearInterval(knock);
+              field?.focus();
+              field?.click();
+            }, 60);
+          }}
+        />
+      )}
       <main ref={panel} className="panel" data-view={route.view} data-state={sheetView} data-snap={sheet.on ? sheet.snap : undefined}>
         <Grip sheet={sheet} />
         {(inside || layout === "wide") && <header className="panel-top">

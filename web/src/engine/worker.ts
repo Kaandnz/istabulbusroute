@@ -10,6 +10,7 @@ import { readFile } from "./files.ts";
 import { parseNetwork } from "./network.ts";
 import { Planner, type Prefer } from "./planner.ts";
 import { Venues } from "./venues.ts";
+import { buffersOf, drawNetwork } from "../map/drawing.ts";
 
 /** Ana sayfanın verdiği parçalar gelene kadar beklenir. */
 function later<T>() {
@@ -43,6 +44,8 @@ const venues = once(async () => {
 const answers = {
   /** Soru gelmeden hazırlan. */
   warm: async (what: "routes" | "venues") => void (await (what === "routes" ? planner() : venues())),
+  /** Haritada çizilecek ağ; bir kez sorulur. */
+  drawing: async () => drawNetwork(parseNetwork(await network.promise), await index.promise),
   plan: async (from: LatLon, to: LatLon, service: Service, groups: Group[], prefer: Prefer, stepfree: boolean) =>
     (await planner()).planner.plan({ from, to, service, groups: new Set(groups), prefer, stepfree }),
   reach: async (at: LatLon, when: number, service: Service, groups: Group[], stepfree: boolean) =>
@@ -71,7 +74,7 @@ self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
   }
   const { id, ask, args } = data;
   (answers[ask] as (...args: unknown[]) => Promise<unknown>)(...args).then(
-    (value) => self.postMessage({ id, value } satisfies FromWorker),
+    (value) => self.postMessage({ id, value } satisfies FromWorker, { transfer: ask === "drawing" ? buffersOf(value as Awaited<ReturnType<Answers["drawing"]>>) : [] }),
     (err) => self.postMessage({ id, error: String(err?.message ?? err) } satisfies FromWorker),
   );
 };

@@ -3,8 +3,8 @@ import { sunAt } from "../map/sun";
 
 /** [güneş yüksekliği, güneş, ortam, tepe, ufuk, tül, tül oranı, gölge] */
 export const SKY_KEYS: [number, string, string, string, string, string, number, number][] = [
-  [-12, "#363e50", "#2b313d", "#050b16", "#13233a", "#14213c", 0, 0],
-  [-7, "#474f70", "#3a4256", "#0c1730", "#3c3f63", "#2c2c5c", 0.1, 0],
+  [-12, "#475674", "#2f374b", "#050c1e", "#1c375c", "#14213c", 0, 0],
+  [-7, "#575d84", "#3d4660", "#0c1938", "#4a4874", "#2c2c5c", 0.1, 0],
   [-3, "#bd8088", "#8f88a4", "#2b3a68", "#d98a72", "#a2587a", 0.2, 0.1],
   [0.5, "#ffa76c", "#c3b2bc", "#5272a8", "#ffb070", "#ff8a5a", 0.2, 0.26],
   [5, "#ffc893", "#d6cbc8", "#6c9fd0", "#ffd9a4", "#ffb070", 0.17, 0.3],

@@ -13,6 +13,9 @@ import { App } from "./App";
 import "./styles.css";
 import "./phone.css";
 
+// 3D sahne harita kurulurken insin; ikisi birbirini beklemesin.
+void import("./alive/stage");
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

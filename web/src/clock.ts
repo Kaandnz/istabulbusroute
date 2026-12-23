@@ -83,6 +83,7 @@ class Clock {
     this.service = real.service;
     this.rate = 1;
     this.live = true;
+    this.quiet = false;
     this.emit();
   }
 
@@ -103,18 +104,11 @@ class Clock {
     };
   }
 
-  /** Açılış: son `span` saniyeyi hızla oynatıp şu ana yumuşakça oturur. */
-  sweepIn(span = 2700, ms = 3200) {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const begin = performance.now();
-    const step = () => {
-      if (!this.live) return;
-      const k = Math.min(1, (performance.now() - begin) / ms);
-      const eased = 1 - (1 - k) ** 3;
-      this.rebase(istanbulNow().seconds - span * (1 - eased));
-      if (k < 1) requestAnimationFrame(step);
-    };
-    step();
+  private quiet = false;
+  /** Açılışta zaman hızla akarken: yalnızca harita görür, arayüz her karede yeniden çizilmez. `goLive` ile biter. */
+  show(t: number) {
+    this.quiet = true;
+    this.rebase(t);
   }
 
   /** Dakika değişince veya ayar değişince React'i uyarır; saniyede bir kareyi geçmez. */
@@ -126,6 +120,7 @@ class Clock {
   snapshot = () => this.version;
 
   tick() {
+    if (this.quiet) return;
     const minute = Math.floor(this.now() / 60);
     if (minute !== this.lastMinute) {
       this.lastMinute = minute;

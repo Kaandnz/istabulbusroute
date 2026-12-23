@@ -21,6 +21,10 @@ export interface Light {
   shift: [number, number];
   altitude: number;
   azimuth: number;
+  /** Ayın yönü, gökteki gücü (0..1) ve evresi (0 yeni ay, 0,5 dolunay). */
+  moon: Vector3;
+  moonlight: number;
+  phase: number;
 }
 
 /** Gölgelendiriciler sRGB ile hesaplar; renk olduğu gibi kalsın diye dönüştürülmez. */
@@ -34,7 +38,7 @@ const parsed = SKY_KEYS.map(([a, ...rest]) => ({
 
 export function makeLight(): Light {
   const c = () => new Color();
-  return { dir: new Vector3(), sun: c(), ambient: c(), zenith: c(), horizon: c(), grade: c(), gradeAlpha: 0, lit: 0, shadow: 0, shift: [0, 0], altitude: 0, azimuth: 0 };
+  return { dir: new Vector3(), sun: c(), ambient: c(), zenith: c(), horizon: c(), grade: c(), gradeAlpha: 0, lit: 0, shadow: 0, shift: [0, 0], altitude: 0, azimuth: 0, moon: new Vector3(0, 0, 1), moonlight: 0, phase: 0.5 };
 }
 
 /** Penceredeki ışıklar akşam çok, gece yarısından sonra az. */
@@ -43,6 +47,18 @@ function windows(clock: number, altitude: number): number {
   const awake = hour < 1 ? 0.32 - hour * 0.12 : hour < 5.5 ? 0.13 : hour < 8 ? 0.13 + (hour - 5.5) * 0.12 : hour > 22.5 ? 0.46 - (hour - 22.5) * 0.09 : 0.46;
   return awake * (1 - clamp((altitude + 6) / 9));
 }
+
+/** Ayın yeri süstür: akşamdan sabaha Marmara'nın üstünde ağır ağır kayar. Evresi gerçektir. */
+export function moonAt(clock: number): { azimuth: number; altitude: number } {
+  const hour = clock / 3600;
+  const night = Math.min(15, Math.max(0, (hour < 12 ? hour + 24 : hour) - 17));
+  return { azimuth: 229 + night * 1.5, altitude: 2.6 + 1.6 * Math.sin((Math.PI * night) / 15) };
+}
+const SYNODIC = 29.530588853;
+export const moonPhase = (date = new Date()) => {
+  const days = date.getTime() / 864e5 - 10962.76; // 6 Ocak 2000 yeni ayı
+  return (((days / SYNODIC) % 1) + 1) % 1;
+};
 
 /** `cloud`: kapalı havada güneş solar, gölge silinir. */
 export function lightAt(clock: number, cloud: number, out: Light): Light {
@@ -57,6 +73,12 @@ export function lightAt(clock: number, cloud: number, out: Light): Light {
   out.lit = windows(clock, altitude);
   out.altitude = altitude;
   out.azimuth = azimuth;
+
+  const m = moonAt(clock);
+  const [ma, me] = [(m.azimuth * Math.PI) / 180, (m.altitude * Math.PI) / 180];
+  out.moon.set(Math.sin(ma) * Math.cos(me), Math.cos(ma) * Math.cos(me), Math.sin(me));
+  out.phase = moonPhase();
+  out.moonlight = clamp((-altitude - 4) / 5) * (1 - cloud * 0.85) * (0.35 + 0.65 * Math.sin(Math.PI * out.phase));
 
   const day = altitude > -4;
   const [az, al] = day ? [azimuth, Math.max(4, altitude)] : [215, 42];

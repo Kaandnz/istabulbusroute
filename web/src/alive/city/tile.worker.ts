@@ -29,6 +29,9 @@ export interface CityTile {
   uv: Float32Array;
   tint: Uint8Array;
   index: Uint32Array;
+  /** Bina dibindeki yumuşak gölge: x, y, koyuluk (0/1) */
+  skirt: Float32Array;
+  skirtIndex: Uint32Array;
   /** x, y, boy, tür (0 yayvan, 1 servi) */
   trees: Float32Array;
   lamps: Float32Array;
@@ -52,11 +55,18 @@ const hash = (x: number, y: number) => {
 
 /** Yumuşak, maket gibi renkler: hat çizgileri hep önde kalsın. */
 const WALLS = [
-  [244, 238, 226], [240, 229, 212], [247, 242, 234], [235, 221, 201], [234, 229, 221], [242, 222, 204],
-  [226, 231, 231], [243, 230, 196], [238, 214, 200], [229, 224, 209], [250, 246, 239], [221, 226, 220],
+  [240, 230, 212], [234, 218, 194], [246, 239, 226], [226, 206, 178], [230, 223, 211], [238, 211, 186],
+  [212, 220, 220], [240, 218, 168], [232, 194, 172], [222, 214, 192], [248, 242, 230], [206, 214, 204],
+  [226, 176, 148], [214, 200, 178], [196, 208, 214], [236, 204, 150],
 ];
-const TILES = [[214, 140, 108], [205, 127, 97], [222, 153, 121], [198, 119, 92], [217, 146, 118], [208, 137, 111]];
-const FLATS = [[232, 226, 214], [222, 216, 205], [238, 233, 224], [214, 212, 205], [229, 219, 204]];
+/** Her mahallenin kendi kiremidi: taze kırmızı, yıllanmış, güneşten solmuş, isli. */
+const TILES = [
+  [[194, 114, 84], [180, 102, 76], [204, 130, 98], [170, 96, 72], [188, 118, 90]],
+  [[168, 104, 80], [152, 94, 74], [182, 118, 90], [140, 88, 72], [196, 128, 98]],
+  [[212, 150, 116], [198, 138, 108], [222, 166, 132], [186, 126, 100], [206, 142, 104]],
+  [[126, 96, 86], [112, 98, 94], [146, 108, 90], [104, 92, 92], [160, 116, 94]],
+];
+const FLATS = [[208, 199, 182], [190, 185, 175], [222, 213, 196], [174, 171, 166], [200, 183, 160], [160, 166, 168], [214, 194, 166], [184, 154, 134], [232, 226, 212]];
 
 class Mesh {
   position: number[] = [];
@@ -127,6 +137,8 @@ function buildCity(tile: VectorTile, job: TileJob, corner: [number, number], siz
   const layer = tile.layers.building;
   const scale = size / (layer?.extent ?? 4096);
   const edge = (v: number) => v <= 0.01 || v >= size - 0.01;
+  const skirt: number[] = [];
+  const skirtIndex: number[] = [];
   const near = job.cleared
     .map(([x, y, r]): [number, number, number] => [x - corner[0], y - corner[1], r])
     .filter(([x, y, r]) => x > -r && x < size + r && y < r && y > -size - r);
@@ -156,7 +168,11 @@ function buildCity(tile: VectorTile, job: TileJob, corner: [number, number], siz
     const wall = pier ? [196, 190, 178] : WALLS[Math.floor(hash(cy, cx) * WALLS.length)];
     const face = pier ? 3 : 0;
     const pitched = !pier && h < 21 && a < 650 && a > 28 && rings.length === 1;
-    const roofColor = pier ? [208, 202, 190] : pitched ? TILES[Math.floor(seed * TILES.length)] : FLATS[Math.floor(seed * FLATS.length)];
+    // Kiremitler mahalle mahalle değişir ama her yerde biraz karışıktır.
+    const quarter = hash(Math.round((cx + corner[0]) / 210), Math.round((cy + corner[1]) / 210));
+    const batch = TILES[Math.floor((hash(cy + 3, cx - 5) < 0.62 ? quarter : seed) * TILES.length)];
+    const roofColor = pier ? [198, 190, 174] : pitched ? batch[Math.floor(hash(cx - 9, cy + 4) * batch.length)] : FLATS[Math.floor(seed * FLATS.length)];
+    if (!pier && !cut) shade(skirt, skirtIndex, outer, Math.min(6.5, 2.2 + h * 0.2));
 
     for (const ring of rings) {
       let along = 0;
@@ -209,9 +225,30 @@ function buildCity(tile: VectorTile, job: TileJob, corner: [number, number], siz
     uv: new Float32Array(mesh.uv),
     tint: new Uint8Array(mesh.tint),
     index: new Uint32Array(mesh.index),
+    skirt: new Float32Array(skirt),
+    skirtIndex: new Uint32Array(skirtIndex),
     trees: plantTrees(tile, size, job.trees),
     lamps: streetLamps(tile, size),
   };
+}
+
+/** Binanın çevresine `wide` metre taşan şerit; köşelerde iki kenarın ortasına açılır. */
+function shade(out: number[], index: number[], ring: P[], wide: number) {
+  const n = ring.length;
+  const first = out.length / 3;
+  const normal = (a: P, b: P): P => {
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[1] - a[1]) / l, -(b[0] - a[0]) / l];
+  };
+  for (let i = 0; i < n; i++) {
+    const p = ring[i];
+    const [a, b] = [normal(ring[(i + n - 1) % n], p), normal(p, ring[(i + 1) % n])];
+    const [mx, my] = [a[0] + b[0], a[1] + b[1]];
+    const k = wide / Math.max(0.7, (mx * mx + my * my) / 2);
+    out.push(p[0], p[1], 1, p[0] + mx * k, p[1] + my * k, 0);
+    const [q, r] = [first + i * 2, first + ((i + 1) % n) * 2];
+    index.push(q, q + 1, r + 1, q, r + 1, r);
+  }
 }
 
 const convex = (ring: P[]) =>

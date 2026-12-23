@@ -1,6 +1,6 @@
 /** Ağ dosyasındaki güzergâhları deck.gl'in doğrudan okuduğu ikili çizgi dizilerine çevirir. */
 
-import type { Network } from "./network";
+import type { Network } from "../engine/network";
 
 export interface PathData {
   length: number;
@@ -9,7 +9,7 @@ export interface PathData {
 }
 
 /** Verilen güzergâhların çizgilerini tek ikili diziye toplar. */
-export function gatherPaths(net: Network, chosen: number[]): PathData {
+export function gatherPaths(net: Network, chosen: number[], hidden: (p: number, k: number) => boolean = () => false): PathData {
   let vertices = 0;
   for (const p of chosen) vertices += net.offsets[p + 1] - net.offsets[p];
   const starts: number[] = [];
@@ -23,7 +23,8 @@ export function gatherPaths(net: Network, chosen: number[]): PathData {
   };
   for (const p of chosen) {
     for (let k = net.offsets[p]; k < net.offsets[p + 1]; k++, v++) {
-      if (net.gap[k]) close(); // kuş uçuşu aralık yol gibi görünmesin
+      // Kuş uçuşu aralık yol gibi görünmesin; denizin altındaki parça da su üstünde çizilmesin.
+      if (net.gap[k] || (k > net.offsets[p] && hidden(p, k - 1) && hidden(p, k))) close();
       value[v * 3] = net.lonlat[k * 2];
       value[v * 3 + 1] = net.lonlat[k * 2 + 1];
     }
