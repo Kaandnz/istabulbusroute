@@ -164,13 +164,14 @@ export interface Around {
 export interface Meta {
   version: string;
   built_at: string;
-  checked_at: number | null;
   timetable_from: string;
   timetable_to: string;
   metro_from: string;
   lines: number;
   stops: number;
   trips: number;
+  places: number;
+  pois: number;
   changes: null | {
     added: { line: string; code: string; name: string }[];
     removed: { line: string; code: string; name: string }[];

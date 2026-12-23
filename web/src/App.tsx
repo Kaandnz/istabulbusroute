@@ -6,11 +6,12 @@ import {
   loadIndex,
   loadLine,
   loadMeta,
-  loadNotices,
+  loadNetwork,
   loadPlan,
   loadReach,
   loadStop,
   NotFound,
+  warm,
 } from "./api";
 import { LANDMARKS, placeIdOf, STREET_CATS } from "./alive/places";
 import { alive, useAlive } from "./alive/state";
@@ -38,17 +39,17 @@ import { t, useLang } from "./i18n";
 import { useLayout } from "./layout";
 import { MapController } from "./map/MapController";
 import type { VoyageStep } from "./map/voyage";
-import { loadNetwork, type Network } from "./map/network";
+import type { Network } from "./map/network";
 import { go, goBack, href, useRoute } from "./route";
 import { colorOf, groupOfLine, labelOf, lineOf } from "./lines";
-import { startLive } from "./live";
+import { startLive, useLive } from "./live";
 import { headTo, me, useMe } from "./me";
 import { reachField } from "./map/reach";
 import { useModes } from "./modes";
 import { useSettings } from "./settings";
 import { isVenue, loadVenue } from "./venues";
 import { legsOf } from "./track";
-import type { Around, Journey, LineDetail, LineNotice, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
+import type { Around, Journey, LineDetail, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
 
 type Loaded<T> = { key: string; value: T | null; error: "missing" | "failed" | null };
 
@@ -86,7 +87,7 @@ export function App() {
   const [index, setIndex] = useState<Index | null>(null);
   const [net, setNet] = useState<Network | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
-  const [notices, setNotices] = useState<LineNotice[]>([]);
+  const { notices } = useLive();
   const groups = useModes();
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState(-1);
@@ -141,7 +142,7 @@ export function App() {
       ? `${origin.lat},${origin.lon}/${service}/${settled.current}/${[...groups].sort().join()}/${stepfree}`
       : null,
     async (s) => {
-      const { stops } = await loadReach(origin!, settled.current * 900, service, groups, stepfree, s);
+      const stops = await loadReach(origin!, settled.current * 900, service, groups, stepfree, s);
       return reachField(origin!, stops.flatMap(([id, t]) => {
         const stop = index!.stopById.get(id);
         return stop ? [[stop, t] as [typeof stop, number]] : [];
@@ -232,10 +233,14 @@ export function App() {
     Promise.all([loadNetwork(), index]).then(([n]) => {
       setNet(n);
       controller.setNetwork(n);
+      // Yol tarifi ilk soruda hazır olsun; ana ekrana eklenmişse aramayı da indir ki internetsiz çalışsın.
+      setTimeout(() => {
+        warm("routes");
+        if (matchMedia("(display-mode: standalone)").matches) warm("venues");
+      }, 1500);
       clock.sweepIn();
     }, fail);
     loadMeta().then(setMeta, () => {});
-    loadNotices().then(setNotices, () => {});
     startLive();
     return () => controller.destroy();
   }, []);

@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { warm } from "../api";
 import { useBack } from "../back";
 import { t, useLang } from "../i18n";
 import { Icon } from "./ui";
@@ -17,6 +18,8 @@ export function SearchScreen(props: {
   const input = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
   useBack(true, props.onClose);
+  // Mekân listesi yalnız arama açılınca iner; ilk harfler yazılırken hazır olur.
+  useEffect(() => warm("venues"), []);
   useEffect(() => {
     // iOS'ta klavye sayfayı küçültmez; görünen boy buradan okunur.
     const view = window.visualViewport;

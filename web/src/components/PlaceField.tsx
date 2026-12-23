@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { SIGHTS, spotOf } from "../alive/sights";
-import type { Index } from "../api";
+import { type Index, warm } from "../api";
 import { fold, kindName, placeKind, placeTitle, score, type SearchNames, searchPlaces } from "../format";
 import { t, useLang } from "../i18n";
 import { useLayout } from "../layout";
@@ -269,6 +269,7 @@ function ComboField(props: FieldProps) {
         value={text ?? chosen}
         onFocus={(e) => {
           setFocused(true);
+          warm("venues");
           setActive(typed ? 0 : -1);
           props.onPicking();
           e.target.select();

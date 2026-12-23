@@ -6,14 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "pipeline")]
+sys.path[:0] = [str(ROOT / "pipeline")]
 
 import pois
 from places import Place
-from server.data import BUILD, Live
-from server.search import fold
-
-KADIKOY = (40.9913, 29.0246)
 
 
 def element(i, name, lat=40.99, lon=29.02, type="node", **tags):
@@ -65,53 +61,16 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(missing, set())
 
 
-@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
-class SearchTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.data = Live().get()
-        if not cls.data.meta.get("pois"):
-            raise unittest.SkipTest("bu sürüm mekânsız kurulmuş")
-
-    def first(self, text, near=None):
-        found = self.data.search(text, near, 5)
-        self.assertTrue(found, text)
-        return found[0]
-
-    def test_the_mall_comes_before_the_shop_of_the_same_name(self):
-        for text in ("cevahir", "cevahir avm", "CEVAHİR"):
-            self.assertEqual(self.first(text)[2], "AVM", text)
-
-    def test_spelling_does_not_matter(self):
-        for text, name in (("istinye park", "İstinyePark"), ("mc donalds", "McDonald's"), ("bogazici universitesi", "Boğaziçi Üniversitesi")):
-            self.assertEqual(self.first(text)[1], name)
-
-    def test_the_nearest_branch_comes_first(self):
-        _, name, _, area, _, _ = self.first("migros", KADIKOY)
-        self.assertEqual((name, area.split(", ")[-1]), ("Migros", "Kadıköy"))
-
-    def test_a_big_place_is_not_pushed_down_by_distance(self):
-        self.assertEqual(self.first("koç üni", KADIKOY)[1], "Koç Üniversitesi")
-        self.assertEqual(self.first("cevahir", KADIKOY)[2], "AVM")
-
-    def test_a_bare_kind_lists_what_is_close(self):
-        for _, _, kind, area, _, _ in self.data.search("eczane", KADIKOY, 5):
-            self.assertEqual((kind, area.split(", ")[-1]), ("eczane", "Kadıköy"))
-
-    def test_brand_with_a_quarter_looks_around_that_quarter(self):
-        self.assertIn("Beyoğlu", self.first("burger king taksim")[3])
-
-    def test_short_or_odd_text_is_harmless(self):
-        for text in ("", "a", "ab", '"', "a* OR b", "'; DROP TABLE pois", "()"):
-            self.assertIsInstance(self.data.search(text, None, 5), list)
-
-    def test_a_venue_can_be_opened_by_its_id(self):
-        found = self.first("cevahir")
-        self.assertEqual(self.data.poi(found[0]), found)
-        self.assertIsNone(self.data.poi("n0"))
-
-    def test_fold(self):
-        self.assertEqual(fold("Şişli  IĞDIR-İğne Café'si"), "sisli igdir igne cafesi")
+class FoldTest(unittest.TestCase):
+    def test_matches_the_browser(self):
+        # web/tests/venues.test.ts aynı örnekleri tarayıcıdaki karşılığıyla dener.
+        for text, want in (
+            ("Şişli  IĞDIR-İğne Café'si", "sisli igdir igne cafesi"),
+            ("Mc Donald’s (Acil)", "mc donalds acil"),
+            ("Çağlayan & Kâğıthane № 5", "caglayan kagithane no 5"),
+            ("Ǆ ﬁ Ünlü", "dz fi unlu"),
+        ):
+            self.assertEqual(pois.fold(text), want)
 
 
 if __name__ == "__main__":

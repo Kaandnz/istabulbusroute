@@ -1,0 +1,77 @@
+/**
+ * Yol tarifi, erişim, hat, durak ve mekân sorularını arka planda cevaplar; harita bu sırada akmaya
+ * devam eder. Dizini ve sefer dosyasını ana sayfa zaten indirdiği için kopyasını o verir, geri
+ * kalanı işçi kendisi indirir.
+ */
+import type { Group, LatLon, Service } from "../types.ts";
+import { City, type RawIndex } from "./city.ts";
+import { lineDetail, stopDetail } from "./detail.ts";
+import { readFile } from "./files.ts";
+import { parseNetwork } from "./network.ts";
+import { Planner, type Prefer } from "./planner.ts";
+import { Venues } from "./venues.ts";
+
+/** Ana sayfanın verdiği parçalar gelene kadar beklenir. */
+function later<T>() {
+  let give!: (value: T) => void;
+  const promise = new Promise<T>((resolve) => (give = resolve));
+  return { promise, give };
+}
+const base = later<string>();
+const index = later<RawIndex>();
+const network = later<ArrayBuffer>();
+
+/** İlk sorulduğunda kurar, sonra saklar. İnternet yüzünden kurulamazsa bir dahaki soruda yeniden dener. */
+function once<T>(make: () => Promise<T>): () => Promise<T> {
+  let made: Promise<T> | null = null;
+  return () =>
+    (made ??= make().catch((err) => {
+      made = null;
+      throw err;
+    }));
+}
+const planner = once(async () => {
+  const [routes, raw, net] = await Promise.all([readFile(await base.promise, "routes"), index.promise, network.promise]);
+  const city = new City(raw, parseNetwork(net), routes);
+  return { city, planner: new Planner(city) };
+});
+const venues = once(async () => {
+  const [file, raw] = await Promise.all([readFile(await base.promise, "pois"), index.promise]);
+  return new Venues(file, raw.places);
+});
+
+const answers = {
+  /** Soru gelmeden hazırlan. */
+  warm: async (what: "routes" | "venues") => void (await (what === "routes" ? planner() : venues())),
+  plan: async (from: LatLon, to: LatLon, service: Service, groups: Group[], prefer: Prefer, stepfree: boolean) =>
+    (await planner()).planner.plan({ from, to, service, groups: new Set(groups), prefer, stepfree }),
+  reach: async (at: LatLon, when: number, service: Service, groups: Group[], stepfree: boolean) =>
+    (await planner()).planner.reach(at, when, service, new Set(groups), stepfree),
+  around: async (at: LatLon, service: Service) => (await planner()).planner.around(at, service),
+  line: async (id: string) => lineDetail((await planner()).city, id),
+  stop: async (id: number, service: Service) => stopDetail((await planner()).city, id, service),
+  search: async (text: string, near: LatLon | null, limit: number) => (await venues()).search(text, near, limit),
+  venue: async (id: string) => (await venues()).get(id),
+};
+export type Answers = typeof answers;
+
+export type ToWorker =
+  | { give: "base"; value: string }
+  | { give: "index"; value: string }
+  | { give: "network"; value: ArrayBuffer }
+  | { id: number; ask: keyof Answers; args: unknown[] };
+export type FromWorker = { id: number; value: unknown } | { id: number; error: string };
+
+self.onmessage = ({ data }: MessageEvent<ToWorker>) => {
+  if ("give" in data) {
+    if (data.give === "base") base.give(data.value);
+    else if (data.give === "index") index.give(JSON.parse(data.value) as RawIndex);
+    else network.give(data.value);
+    return;
+  }
+  const { id, ask, args } = data;
+  (answers[ask] as (...args: unknown[]) => Promise<unknown>)(...args).then(
+    (value) => self.postMessage({ id, value } satisfies FromWorker),
+    (err) => self.postMessage({ id, error: String(err?.message ?? err) } satisfies FromWorker),
+  );
+};

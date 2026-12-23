@@ -1,42 +1,51 @@
-/** Anlık bilgiler ve az değişen tablolar: trafik indeksi, asansör arızaları, ücret, doluluk. */
+/** Anlık bilgiler ve az değişen tablolar: metro duyuruları, asansör arızaları, hava, ücret, doluluk. */
 import { useSyncExternalStore } from "react";
+import { loadTables } from "./api";
 import { clock } from "./clock";
 import type { Fares } from "./fare";
-import type { Service } from "./types";
+import { fetchFaults, fetchNotices, fetchWeather, type Weather } from "./services";
+import type { LineNotice, Service } from "./types";
 
 interface Live {
-  traffic: { value: number; at: string } | null;
+  notices: LineNotice[];
   /** Durak numarası -> arızalı asansör sayısı */
   lifts: Record<string, number>;
   /** Bugünün saatlik havası (24 değer). */
-  weather: { temp: number[]; code: number[]; wind: number[] } | null;
+  weather: Weather | null;
   fares: Fares | null;
   /** Hat -> gün -> 24 saat; hattın en yoğun saatine göre yüzde */
   crowding: Record<string, Partial<Record<Service, number[]>>>;
 }
 
-let state: Live = { traffic: null, weather: null, lifts: {}, fares: null, crowding: {} };
+let state: Live = { notices: [], weather: null, lifts: {}, fares: null, crowding: {} };
 const listeners = new Set<() => void>();
 const put = (change: Partial<Live>) => {
   state = { ...state, ...change };
   listeners.forEach((f) => f());
 };
 
-const get = async (path: string) => {
-  const res = await fetch(path);
-  if (!res.ok) throw new Error(`${res.status} ${path}`);
-  return res.json();
-};
-const refresh = () => get("/api/now").then(put, () => {});
+const MINUTE = 60_000;
+/** Belli aralıkla tazeler; cevap gelmezse son bilinen kalır. Sekme arkadayken sormaz. */
+function keepFresh(every: number, load: () => Promise<Partial<Live>>) {
+  let asked = 0;
+  const ask = () => {
+    if (document.hidden || Date.now() - asked < every) return;
+    asked = Date.now();
+    load().then(put, () => (asked = Date.now() - every + MINUTE));
+  };
+  ask();
+  setInterval(ask, MINUTE);
+  document.addEventListener("visibilitychange", ask);
+}
 
 let started = false;
 export function startLive() {
   if (started) return;
   started = true;
-  refresh();
-  setInterval(refresh, 5 * 60_000);
-  get("/api/fares").then((fares) => put({ fares }), () => {});
-  get("/api/crowding").then((crowding) => put({ crowding }), () => {});
+  keepFresh(10 * MINUTE, async () => ({ notices: await fetchNotices() }));
+  keepFresh(10 * MINUTE, async () => ({ lifts: await fetchFaults() }));
+  keepFresh(30 * MINUTE, async () => ({ weather: await fetchWeather() }));
+  loadTables().then(put, () => {});
 }
 
 export const getLive = () => state;

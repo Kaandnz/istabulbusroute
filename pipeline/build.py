@@ -21,7 +21,7 @@ import statistics
 import struct
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -33,7 +33,8 @@ import fetch
 from clean import Line, Pattern, Stop, load_patterns, load_stops
 from geometry import pack_shape
 from places import Place, load_places
-from pois import Poi, fold, load_pois
+from export import export, write_meta
+from pois import Poi, load_pois
 from rail import load_rail
 from ridership import load_ridership
 from roads import RoadNetwork, norm_ref, to_xy
@@ -71,9 +72,8 @@ CREATE TABLE pattern_stops (
 CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, kind TEXT, district TEXT, lat REAL, lon REAL);
 CREATE TABLE pois (
     rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, name TEXT, kind TEXT, area TEXT, lat REAL, lon REAL,
-    weight INTEGER, folded TEXT, folded_kind TEXT
+    weight INTEGER, alt TEXT
 );
-CREATE VIRTUAL TABLE pois_text USING fts5(name, extra, content='', detail='none', prefix='3 4');
 CREATE TABLE trips (pattern_id INTEGER, service INTEGER, start INTEGER, duration INTEGER);
 """
 INDEXES = """
@@ -137,20 +137,34 @@ def shape_line(job: tuple[str, list[Pattern]]) -> list[dict]:
     return [shape_pattern(p, cache, ways) for p in patterns]
 
 
-def _hourly_bands(pattern: Pattern, service: int, index: int) -> list[tuple]:
-    """Aralıkları, süresi aynı kalan parçalara böler (trafik süreyi saatten saate değiştirir)."""
-    duration = {start: d for s, start, d in pattern.trips if s == service}
+def split_trips(pattern: Pattern, service: int) -> tuple[list[tuple], list[tuple]]:
+    """Günün seferlerini "10 dakikada bir" aralıklarına ve tek tek kalkanlara ayırır.
+
+    Aralık, süresi aynı kalan parçalara bölünür (trafik süreyi saatten saate değiştirir). Aynı
+    güzergâhta saatli sefer de olabilir, aralıklar da çakışabilir: her sefer tam bir kez yazılır.
+    """
+    left = Counter((start, d) for s, start, d in pattern.trips if s == service and d > 0)
+    at = defaultdict(list)
+    for start, d in left:
+        at[start].append(d)
     rows = []
     for s, first, last, every in pattern.bands:
         if s != service:
             continue
-        begin = first
+        run = None  # [ilk kalkış, sonuncunun ardı, süre]
         for start in range(first, last, every):
-            if duration[start] != duration[begin]:
-                rows.append((begin, start, every, duration[begin], index))
-                begin = start
-        rows.append((begin, last, every, duration[begin], index))
-    return rows
+            d = next((d for d in at[start] if left[start, d]), None)
+            if run and d == run[2]:
+                run[1] = start + every
+            else:
+                if run:
+                    rows.append((run[0], run[1], every, run[2]))
+                run = [start, start + every, d] if d else None
+            if d:
+                left[start, d] -= 1
+        if run:
+            rows.append((run[0], run[1], every, run[2]))
+    return rows, sorted(left.elements())
 
 
 def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> None:
@@ -171,21 +185,14 @@ def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> 
     for service in services:
         # "10 dakikada bir" kalkan hatların seferleri tek tek değil, aralık olarak yazılır;
         # tarayıcı açar. Minibüsler böylece dosyayı ikiye katlamaz.
-        trips = sorted(
-            (start, duration, i)
-            for i, p in enumerate(patterns)
-            if not p.bands
-            for s, start, duration in p.trips
-            if s == service and duration > 0
-        )
+        trips, bands = [], []
+        for i, p in enumerate(patterns):
+            rows, single = split_trips(p, service)
+            bands += [(*row, i) for row in rows]
+            trips += [(start, duration, i) for start, duration in single]
+        trips.sort()
         counts[service] = len(trips)
         chunks.append(np.array(trips, dtype="<u4").reshape(-1, 3).T.tobytes())
-        bands = [
-            row
-            for i, p in enumerate(patterns)
-            if p.bands and p.trips
-            for row in _hourly_bands(p, service, i)
-        ]
         band_counts[service] = len(bands)
         chunks.append(np.array(bands, dtype="<u4").reshape(-1, 5).tobytes())
     signs = [turning_point(p) for p in patterns]
@@ -276,15 +283,8 @@ def write_database(
         [(p.id, p.name, p.kind, p.district, p.lat, p.lon) for p in places],
     )
     db.executemany(
-        "INSERT INTO pois VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [
-            (i, p.id, p.name, p.kind, p.area, p.lat, p.lon, p.weight, fold(p.name), fold(p.kind))
-            for i, p in enumerate(pois, 1)
-        ],
-    )
-    db.executemany(
-        "INSERT INTO pois_text (rowid, name, extra) VALUES (?,?,?)",
-        [(i, fold(p.name), p.extra) for i, p in enumerate(pois, 1)],
+        "INSERT INTO pois VALUES (?,?,?,?,?,?,?,?,?)",
+        [(i, p.id, p.name, p.kind, p.area, p.lat, p.lon, p.weight, p.alt) for i, p in enumerate(pois, 1)],
     )
     db.executescript(INDEXES)
     db.executemany(
@@ -418,7 +418,8 @@ def build(sources: list[dict]) -> tuple[str, dict]:
     folder.mkdir(parents=True)
     write_database(folder, lines, _stops, patterns, shapes, places, pois, ridership, meta)
     write_network(folder, patterns, shapes)
-    log(f"yazıldı: {folder.relative_to(fetch.ROOT)}")
+    sizes = export(folder)
+    log(f"yazıldı: {folder.relative_to(fetch.ROOT)}, tarayıcıya {sum(sizes.values()) / 1e6:.1f} MB")
     return version, meta
 
 
@@ -448,6 +449,7 @@ def main() -> int:
             json.dumps(summary, ensure_ascii=False, indent=1)
         )
         print(changes.describe(summary))
+    write_meta(BUILD / version)
     publish(version)
     prune()
     print(f"Yayında: {version} ({meta['lines']} hat, {meta['trips']} sefer)")

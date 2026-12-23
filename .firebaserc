@@ -1,1 +1,5 @@
-{ "projects": { "default": "istanbul3dmap" } }
+{
+  "projects": {
+    "default": "istanbul3dmap"
+  }
+}

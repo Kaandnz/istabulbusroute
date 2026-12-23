@@ -1,17 +1,20 @@
 /*
- * Çevrimdışı çalışma. Arayüz ve hat dizini ilk açılışta saklanır; açılan hatlar, duraklar ve bakılan
- * harita parçaları da birikir. İnternet varken veri hep ağdan tazelenir.
+ * Çevrimdışı çalışma. Arayüz ve veri ilk açılışta saklanır; yol tarifi tarayıcıda hesaplandığı için
+ * internetsiz de çalışır. Bakılan harita parçaları birikir. Veri sürümü her açılışta ağdan sorulur.
  */
-const SHELL = "kabuk-1";
-const DATA = "veri-1";
+const SHELL = "kabuk-2";
+const DATA = "veri-2";
 const TILES = "harita-1";
-const MAX = { [DATA]: 120, [TILES]: 700 };
+const MOST_TILES = 700;
+const ROOT = new URL("./", self.location.href).href;
+/** Bunlar inince yeni veri sürümü tek başına yeter, eskisi silinebilir. */
+const NEEDED = ["index", "network", "routes"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches
       .open(SHELL)
-      .then((c) => c.addAll(["/", "/manifest.webmanifest"]))
+      .then((c) => c.addAll([ROOT, `${ROOT}manifest.webmanifest`]))
       .then(() => self.skipWaiting()),
   );
 });
@@ -30,8 +33,20 @@ async function store(name, request, response) {
   if (!response.ok) return;
   const cache = await caches.open(name);
   await cache.put(request, response);
+  if (name === TILES) {
+    const keys = await cache.keys();
+    for (const old of keys.slice(0, Math.max(0, keys.length - MOST_TILES))) await cache.delete(old);
+  }
+  if (name === DATA) await dropOldVersions(cache, request.url);
+}
+
+async function dropOldVersions(cache, url) {
+  const folder = url.slice(0, url.lastIndexOf("/") + 1);
+  if (folder === `${ROOT}veri/`) return;
   const keys = await cache.keys();
-  for (const old of keys.slice(0, Math.max(0, keys.length - (MAX[name] ?? Infinity)))) await cache.delete(old);
+  const have = new Set(keys.map((k) => k.url));
+  if (!NEEDED.every((n) => have.has(`${folder}${n}.dat`))) return;
+  for (const k of keys) if (!k.url.startsWith(folder) && !k.url.endsWith("/meta.json")) await cache.delete(k);
 }
 
 /** Önce ağ; olmazsa son saklanan. */
@@ -60,11 +75,11 @@ self.addEventListener("fetch", (e) => {
   const { request } = e;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.hostname === "tiles.openfreemap.org") e.respondWith(saved(TILES, request));
-  else if (url.origin !== location.origin) return;
-  // Her harfte değişen arama cevapları saklanırsa kayıtlı hat ve durakları iter.
-  else if (url.pathname === "/api/search") return;
-  else if (url.pathname.startsWith("/api/")) e.respondWith(fresh(DATA, request));
-  else if (url.pathname.startsWith("/assets/")) e.respondWith(saved(SHELL, request));
-  else e.respondWith(fresh(SHELL, request));
+  if (url.hostname === "tiles.openfreemap.org") return e.respondWith(saved(TILES, request));
+  if (!url.href.startsWith(ROOT)) return;
+  const path = url.href.slice(ROOT.length);
+  if (path.startsWith("veri/meta.json")) e.respondWith(fresh(DATA, request));
+  else if (path.startsWith("veri/")) e.respondWith(saved(DATA, request));
+  else if (path.startsWith("assets/")) e.respondWith(saved(SHELL, request));
+  else if (!path.endsWith(".mp4")) e.respondWith(fresh(SHELL, request));
 });

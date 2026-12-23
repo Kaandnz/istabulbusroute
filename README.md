@@ -8,8 +8,10 @@
 
 Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin mekân, 62 gezilecek yer ve bir kedi.
 
+### [▶ Hemen aç: istanbul3dmap.web.app](https://istanbul3dmap.web.app)
+
 ![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Sunucusuz](https://img.shields.io/badge/sunucu-yok-2E7D4F)
 ![React](https://img.shields.io/badge/React-19-149ECA?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-0.188-000000?logo=threedotjs&logoColor=white)
@@ -36,7 +38,6 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 - [Hangi tarife, ne kadar güncel?](#hangi-tarife-ne-kadar-güncel)
 - [Bilmen gerekenler](#bilmen-gerekenler)
 - [Gizlilik](#gizlilik)
-- [API](#api)
 - [Klasör yapısı](#klasör-yapısı)
 - [Sırada ne var?](#sırada-ne-var)
 - [Kaynaklar ve lisanslar](#kaynaklar-ve-lisanslar)
@@ -47,7 +48,7 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 | | | | |
 |:---:|:---:|:---:|:---:|
 | **1.204** hat | **20.633** durak, istasyon, iskele | **427.324** sefer (hafta içi, cumartesi, pazar) | **74.491** mekân |
-| **1.185** ilçe, mahalle, semt | **62** gezilecek yer, **7** hazır rota | **71** elle modellenmiş 3D yapı | **0** ücretli servis |
+| **1.185** ilçe, mahalle, semt | **62** gezilecek yer, **7** hazır rota | **71** elle modellenmiş 3D yapı | **0** sunucu, **0** ücretli servis |
 
 <details>
 <summary>Hatların dağılımı</summary>
@@ -111,7 +112,7 @@ Alttaki çubuk gerçek otobüs tabelası gibidir; bir parçasına dokununca oray
 
 ### Mekân arama
 
-74 bin mekân kendi sunucunda aranır; Google ya da başka bir ücretli servis kullanılmaz. Çoğu arama 1-5 milisaniye sürer.
+74 bin mekân kendi telefonunda aranır; Google ya da başka bir servis kullanılmaz. Liste ilk aramada bir kez iner (1 MB), sonrası internetsiz de çalışır.
 
 | Yazdığın | Bulduğu |
 |---|---|
@@ -181,7 +182,7 @@ Ekranın kenarında gezen kediye dokun:
 - Geri tuşu önce açık pencereyi kapatır, sayfayı değil.
 - Yatay tutunca panel sola geçer.
 
-**Uygulama gibi yüklenir.** Tarayıcının menüsünden "Ana ekrana ekle" de; tarayıcı çubuğu olmadan açılır. Son bakılan hat, durak ve harita parçaları internetsiz de çalışır.
+**Uygulama gibi yüklenir.** Tarayıcının menüsünden "Ana ekrana ekle" de; tarayıcı çubuğu olmadan açılır. **Yol tarifi, hatlar, duraklar ve arama internetsiz de çalışır**; haritada daha önce baktığın yerler görünür.
 
 Bütün arayüz **Türkçe ve İngilizce**dir; ekran okuyucu etiketleri ve "az hareket" tercihi desteklenir.
 
@@ -197,13 +198,13 @@ Bütün arayüz **Türkçe ve İngilizce**dir; ekran okuyucu etiketleri ve "az h
 
 ## Kurulum
 
-**Gerekenler:** macOS veya Linux (Windows'ta WSL), Python 3.12 veya üstü, Node.js 22 veya üstü, yaklaşık 1 GB boş yer. Hesap ya da API anahtarı gerekmez.
+**Gerekenler:** macOS veya Linux (Windows'ta WSL), Python 3.12 veya üstü, Node.js 22.18 veya üstü, yaklaşık 1 GB boş yer. Hesap ya da API anahtarı gerekmez.
 
 ```bash
 git clone https://github.com/Kaandnz/istabulbusroute.git
 cd istabulbusroute
 
-# 1. Sunucu
+# 1. Python (veriyi hazırlamak için)
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
@@ -227,9 +228,9 @@ Sonra <http://localhost:8000> adresini aç.
 <summary><b>Geliştirirken</b></summary>
 
 ```bash
-.venv/bin/uvicorn server.app:app --port 8000 --reload   # bir terminalde
-npm --prefix web run dev                                 # ötekinde
-.venv/bin/python -m unittest discover -s tests -t .      # testler
+npm --prefix web run dev                                 # arayüz, veriyi data/build'den okur
+npm --prefix web test                                    # yol tarifi, arama, anlık servisler
+.venv/bin/python -m unittest discover -s tests -t .      # veri hattı
 npm --prefix web run build                               # tip kontrolü ve derleme
 ```
 
@@ -238,7 +239,7 @@ npm --prefix web run build                               # tip kontrolü ve derl
 <details>
 <summary><b>Veriyi güncellemek</b></summary>
 
-Sunucu açıkken günde bir kez kaynakların değişip değişmediğine bakar. Değiştiyse indirir, yeni sürümü `data/build/` altında kurar, denetler ve yayına alır; sunucuyu yeniden başlatmak gerekmez. Hat, durak veya sefer sayısı bir anda %25'ten fazla düşerse dosya bozuk sayılır ve eski sürüm yayında kalır. Eklenen, kalkan ve güzergâhı değişen hatlar uygulamada görünür.
+Uygulama bu bilgisayarda açıkken günde bir kez kaynakların değişip değişmediğine bakar. Değiştiyse indirir, yeni sürümü `data/build/` altında kurar, denetler ve kullanmaya başlar. Hat, durak veya sefer sayısı bir anda %25'ten fazla düşerse dosya bozuk sayılır ve eski sürüm yayında kalır. Eklenen, kalkan ve güzergâhı değişen hatlar uygulamada görünür.
 
 - Elle: `.venv/bin/python pipeline/build.py` (kaynaklar aynıysa da kurmak için `--force`)
 - Kapatmak için: `OTOBUS_AUTO_UPDATE=0`
@@ -249,18 +250,18 @@ Sunucu açıkken günde bir kez kaynakların değişip değişmediğine bakar. D
 </details>
 
 <details>
-<summary><b>İnternette yayınlamak (Firebase)</b></summary>
+<summary><b>İnternette yayınlamak</b></summary>
 
-Arayüz, hat dizini ve sefer dosyası Firebase Hosting'de; yol tarifi ve arama Cloud Functions'ta çalışır.
+Uygulama yalnızca dosyalardan oluşur; sunucu, veritabanı ya da ücretli plan gerekmez.
 
 ```bash
 npm --prefix web run build
-.venv/bin/python deploy/hazirla.py                                    # deploy/out/ klasörünü kurar
-firebase emulators:start --only hosting,functions --project demo-ist  # önce burada dene: localhost:5055
-firebase deploy
+.venv/bin/python deploy/hazirla.py   # deploy/out/site klasörünü kurar (yaklaşık 29 MB)
 ```
 
-Kendi projen için `.firebaserc` içindeki adı değiştir. Cloud Functions, projenin Blaze planında olmasını ister; `deploy/main.py` en çok üç kopyayla sınırlıdır. Veri, yayını yenileyince güncellenir. Paketlemek için bilgisayarda Python 3.13 gerekir.
+Bu klasörü dosya barındıran herhangi bir yere koy: GitHub Pages, Cloudflare Pages, Firebase Hosting... Alt klasörde de çalışır. Firebase için ayarlar hazırdır: `firebase deploy --only hosting`. Tarife değişince veriyi kurup klasörü yeniden yükle.
+
+**Kendiliğinden yayın:** `main` dalına her push'ta GitHub tarifeyi günceller, testleri çalıştırır ve siteyi Firebase'e yükler ([firebase-hosting-merge.yml](.github/workflows/firebase-hosting-merge.yml)). Her gece de yeni tarifeye bakar, değiştiyse yayınlar. Test geçmezse site eski haliyle kalır.
 
 </details>
 
@@ -276,17 +277,19 @@ flowchart LR
     E[Trafik ve biniş<br>verisi]
   end
   K --> P[pipeline/<br>temizle, yola oturt,<br>trafikle düzelt]
-  P --> S[(otobus.sqlite)]
-  P --> N[(network.bin<br>bütün seferler)]
-  S --> API[server/<br>FastAPI]
-  L[Anlık: duyuru, asansör,<br>trafik, hava] --> API
-  API --> W[web/<br>React arayüzü]
-  N --> W
-  T[OpenFreeMap<br>harita karoları] --> W
-  W --> M[MapLibre: harita]
-  W --> G[deck.gl: binlerce araç]
-  W --> H[Three.js: 3D şehir]
+  P --> F[(veri dosyaları<br>7 MB)]
+  F --> M[Harita<br>MapLibre, deck.gl,<br>Three.js]
+  F --> I[Arka plan işçisi<br>yol tarifi, arama,<br>erişim, durak]
+  subgraph T[Ziyaretçinin tarayıcısı]
+    M
+    I
+    I <--> M
+  end
+  L[Metro İstanbul: duyuru, asansör<br>Open-Meteo: hava] --> T
+  O[OpenFreeMap<br>harita karoları] --> T
 ```
+
+**Sunucu olmadan nasıl oluyor?** Bütün seferler tarayıcıya bir kez iner; yol tarifi, arama ve durak saatleri orada, haritayı bekletmeyen ayrı bir iş parçacığında hesaplanır. Yol tarifi bilgisayarda genelde 15 milisaniye, düşük güçlü işlemcide 55 milisaniye sürer. Eski sunuculu sürümle 600 rastgele yolculukta karşılaştırıldı, 600'ü birebir aynı çıktı.
 
 **Otobüs nereden geçiyor?** İETT dosyasında yalnızca durak sırası var, çizgi yok. Duraklar OpenStreetMap yollarına oturtulur: ardışık iki durak arasında, o hattın bilinen yollarını tercih eden en kısa yol aranır. Toplam uzunluğun %1,5'i yola oturmaz; o kısımlar kesik çizgiyle gösterilir.
 
@@ -294,7 +297,7 @@ flowchart LR
 
 **Yolculuk nasıl bulunuyor?** Önce saatlere bakmadan A'dan binilip B'de inilebilen güzergâh zincirleri çıkarılır. Sonra günün bütün seferleri bu zincirlere yerleştirilir; başka bir yolculuğun hem daha geç çıkıp hem daha erken vardığı yolculuklar atılır.
 
-**6 bin araç nasıl akıyor?** Bütün seferler 12 MB'lık tek bir ikili dosyada iner. Her karede hangi aracın nerede olduğu tarayıcıda hesaplanır; sunucuya soru sorulmaz.
+**6 bin araç nasıl akıyor?** 427 bin sefer 4,7 MB'lık tek bir dosyada iner. Her karede hangi aracın nerede olduğu tarayıcıda hesaplanır.
 
 **3D şehir nereden geliyor?** Bina izleri harita karolarından alınıp ayrı iş parçacıklarında çatılı, pencereli binaya çevrilir. Simge yapılar, araçlar ve kedi kodla modellenmiştir; projede hazır 3D dosya yoktur. Yolculukta birazdan varılacak yerin binaları önceden kurulur.
 
@@ -313,7 +316,7 @@ flowchart LR
 | Mahalle, semt ve mekânlar | OpenStreetMap | Haftada bir |
 | Saatlik trafik | İBB trafik yoğunluğu | Ocak 2025'ten birer gün |
 | Doluluk | İBB saatlik biniş | Eylül 2024'ten birer gün |
-| Trafik indeksi, asansör arızası | İBB ve Metro İstanbul servisleri | 5-10 dakikada bir |
+| Asansör arızası | Metro İstanbul servisi | 10 dakikada bir |
 | Hava | [Open-Meteo](https://open-meteo.com) saatlik tahmini | Yarım saatte bir |
 
 2024'ten beri kalkmış hatları göstermemek için vapur, minibüs ve dolmuş hatları İBB'nin güncel hat çizimleriyle karşılaştırılır; çizimi kalmamış olan alınmaz.
@@ -339,27 +342,9 @@ flowchart LR
 ## Gizlilik
 
 - Hesap, reklam, izleme ya da analiz kodu yoktur.
-- Ev, iş, favoriler, son gidilen yerler ve pasaport yalnızca senin tarayıcında saklanır.
-- Konum yalnızca sen isteyince sorulur. Yolculuk ararken seçtiğin noktalar ve arama metnin uygulamanın kendi sunucusuna gider, başka bir şirkete gitmez.
-- Harita karoları OpenFreeMap'ten iner; o servis baktığın bölgenin karolarını istediğini görür.
-
-## API
-
-Sunucunun verdiği adresler. Etkileşimli belge: `http://localhost:8000/docs`
-
-| Adres | Ne verir |
-|---|---|
-| `GET /api/index` | Hatların, durakların ve semtlerin dizini |
-| `GET /api/network.bin` | Bütün güzergâhlar ve seferler, ikili |
-| `GET /api/lines/{id}` | Hattın güzergâhları, durakları, saatleri |
-| `GET /api/stops/{id}?day=0` | Duraktan geçen seferler (`0` hafta içi, `6` cumartesi, `7` pazar) |
-| `GET /api/plan?from_lat=…&from_lon=…&to_lat=…&to_lon=…` | Yolculuklar; `prefer=fast\|walk\|few`, `modes`, `stepfree` |
-| `GET /api/reach?lat=…&lon=…&at=50400` | Bir saat içinde varılan duraklar |
-| `GET /api/around?lat=…&lon=…` | Yakındaki duraklar ve hatlar |
-| `GET /api/search?q=…&lat=…&lon=…` | Mekân araması |
-| `GET /api/pois/{id}` | Tek mekân |
-| `GET /api/crowding` · `/api/fares` · `/api/notices` · `/api/now` | Doluluk, ücret, duyuru, anlık durum |
-| `GET /api/meta` | Veri sürümü ve son değişiklikler |
+- **Yol tarifi ve arama telefonundan çıkmaz:** nereden nereye gittiğin ve ne aradığın hiçbir sunucuya gönderilmez, çünkü sunucu yoktur.
+- Ev, iş, favoriler, son gidilen yerler ve pasaport yalnızca senin tarayıcında saklanır. Konum yalnızca sen isteyince sorulur.
+- Harita karoları OpenFreeMap'ten iner; o servis baktığın bölgenin karolarını istediğini görür. Duyurular Metro İstanbul'dan, hava Open-Meteo'dan alınır; onlara konumun gönderilmez.
 
 ## Klasör yapısı
 
@@ -374,17 +359,18 @@ pipeline/          veriyi indirir ve kurar
   places.py        ilçe, mahalle, semt
   pois.py          mekânlar
   build.py         hepsini birleştirir, denetler, yayına alır
-server/            FastAPI
-  journeys.py      yolculuk ve erişim araması
-  search.py        mekân araması
-  notices.py       duyuru, asansör, trafik, hava
+  export.py        tarayıcının okuyacağı dosyalar
+server/app.py      uygulamayı bu bilgisayarda açar, veriyi günceller
 web/src/
+  engine/          yol tarifi, erişim, hat, durak, mekân araması; arka plan işçisi
   components/      paneller, arama, telefon düzeni, yolculuk çubuğu
   map/             harita, araçlar, yolculuk yönetmeni, video
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
-deploy/            Firebase paketi
-tests/             57 test
+web/tests/         45 test: motor, arama, anlık servisler
+tests/             25 test: veri hattı
+deploy/            yayın klasörünü kurar
+.github/           push'ta ve her gece kendiliğinden yayın
 docs/media/        bu sayfadaki görüntüler
 ```
 
@@ -392,7 +378,7 @@ docs/media/        bu sayfadaki görüntüler
 
 - [ ] Gerçek sokaklardan yürüyüş tarifi
 - [ ] Canlı otobüs konumu (İBB'den erişim bekliyor)
-- [ ] İnternette herkese açık yayın
+- [x] İnternette herkese açık yayın: [istanbul3dmap.web.app](https://istanbul3dmap.web.app)
 
 ## Kaynaklar ve lisanslar
 
@@ -412,11 +398,12 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 
 ## In English
 
-**İstanbul Ulaşım** puts all of Istanbul's public transport on a living 3D map: buses, metrobus, metro, trams, Marmaray, ferries, minibuses and shared taxis.
+**İstanbul Ulaşım** puts all of Istanbul's public transport on a living 3D map ([open it](https://istanbul3dmap.web.app)): buses, metrobus, metro, trams, Marmaray, ferries, minibuses and shared taxis.
 
 - Door-to-door directions with up to two changes, fares with transfer discounts, step-free routes and only the departures you can still catch.
 - Watch the trip play out in 3D, with a cat riding on the roof.
-- Search 74,000 places on your own server, with no paid API and no key.
+- Search 74,000 places with no paid API and no key.
+- No server at all: routing and search run in your browser, and keep working offline.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.
 
 Vehicles are shown where the timetable says they should be, not at their live position. The interface is available in English: open the layers menu and choose *English*. To run it, follow [Kurulum](#kurulum).

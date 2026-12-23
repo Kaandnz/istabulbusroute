@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import json
-import sys
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from clean import Stop
 from places import NO_SERVICE_BEYOND, Place
 from roads import to_xy
-from server.search import fold
 
 # Aynı mekân hem nokta hem bina olarak çizilmiş olabilir; bu kadar yakındaki adaş tek sayılır.
 TWIN_WITHIN = 180.0
@@ -118,8 +115,16 @@ class Poi:
     lat: float
     lon: float
     weight: int
-    """Aramada adla birlikte bakılan metin: öteki adları, türü ve semti."""
-    extra: str
+    alt: str = ""
+    """Haritadaki öteki adları, sadeleşmiş; adında, türünde ve semtinde geçen sözcükler çıkarılmış."""
+
+
+def fold(text: str) -> str:
+    """"Şişli" ile "sisli" aynı aramadır. Arayüzdeki `engine/text.ts` ile aynı kural."""
+    text = text.replace("I", "ı").replace("İ", "i").lower().replace("ı", "i")
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).lower()
+    text = text.replace("'", "").replace("’", "")
+    return " ".join("".join(c if c.isalnum() else " " for c in text).split())
 
 
 def kind_of(tags: dict) -> tuple[str, int] | None:
@@ -180,13 +185,13 @@ def load_pois(path: Path, stops: dict[int, Stop], places: list[Place]) -> list[P
         if not any("a" <= c <= "z" or c.isdigit() for c in key) or any(np.hypot(x - a, y - b) < TWIN_WITHIN for a, b in kept[key]):
             continue
         kept[key].append((x, y))
-        # "mcdonalds" yazan "Mc Donald's"ı, "lcwaikiki" yazan "LC Waikiki"yi de bulsun.
-        joined = key.replace(" ", "") if key.count(" ") < 3 else ""
         others = " ".join(tags.get(k, "") for k in OTHER_NAMES)
-        extra = fold(f"{others} {ALIASES.get(key, '')} {joined} {kind} {areas[i]}")
+        known = set(fold(f"{name} {kind} {areas[i]}").split())
+        words = dict.fromkeys(fold(f"{others} {ALIASES.get(key, '')}").split())
+        alt = " ".join(w for w in words if w not in known)
         out.append(
             Poi(f"{e['type'][0]}{e['id']}", name, kind, areas[i],
-                round(e["lat"], 6), round(e["lon"], 6), weight, extra)
+                round(e["lat"], 6), round(e["lon"], 6), weight, alt)
         )  # fmt: skip
     return out
 

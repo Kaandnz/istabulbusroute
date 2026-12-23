@@ -3,18 +3,38 @@
   "short_name": "Ulaşım",
   "description": "Otobüs, metro, vapur, minibüs ve dolmuş nereden, saat kaçta geçiyor?",
   "lang": "tr",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#0a2733",
   "theme_color": "#0a2733",
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/icon-mask-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-mask-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Nereden nereye", "url": "/#/yol/-/-" },
-    { "name": "Nereye ulaşırım", "url": "/#/erisim/-" }
-  ]
+    {
+      "name": "Nereden nereye",
+      "url": "./#/yol/-/-"
+    },
+    {
+      "name": "Nereye ulaşırım",
+      "url": "./#/erisim/-"
+    }
+  ],
+  "id": "./"
 }

@@ -1,0 +1,24 @@
+name: Önizleme
+
+# Birleştirmeden önce denemek için: her istek geçici bir adreste açılır.
+on: pull_request
+
+permissions:
+  checks: write
+  contents: read
+  pull-requests: write
+
+jobs:
+  onizleme:
+    # Başka hesaplardan gelen istekler yayın anahtarını kullanamaz.
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/hazirla
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ISTANBUL3DMAP }}
+          projectId: istanbul3dmap

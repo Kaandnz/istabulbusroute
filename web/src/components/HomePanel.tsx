@@ -1,12 +1,11 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { LANDMARK_KIND } from "../alive/places";
-import type { Index } from "../api";
+import { type Index, warm } from "../api";
 import { fold, kindRank, number, placeKind, score, searchAreas, type SearchNames, towardsText } from "../format";
 import { locale, t, tx, useLang } from "../i18n";
 import { useLayout } from "../layout";
 import { GROUP_OF, GROUPS, groupName, labelOf, modeName } from "../lines";
-import { useLive } from "../live";
 import { useMe } from "../me";
 import { useModes } from "../modes";
 import { href } from "../route";
@@ -184,6 +183,7 @@ export function HomePanel(props: {
           <input
             type="search"
             value={text}
+            onFocus={() => warm("venues")}
             onChange={(e) => setText(e.target.value)}
             placeholder={t("Hat, durak veya yer ara")}
             aria-label={t("Hat, durak, mahalle veya mekân ara")}
@@ -338,14 +338,12 @@ const dateText = {
 
 export function DataNote({ meta }: { meta: Meta }) {
   useLang();
-  const { traffic } = useLive();
   const to = day(meta.timetable_to);
   const expired = to.getTime() + 86400_000 < Date.now();
   const c = meta.changes;
   const changed = c && c.added.length + c.removed.length + c.rerouted.length > 0;
   return (
     <footer className="data-note">
-      {traffic && <p>{t(traffic.value < 25 ? "Trafik: rahat" : traffic.value < 60 ? "Trafik: orta" : "Trafik: yoğun")}</p>}
       <details>
         <summary>
           {expired

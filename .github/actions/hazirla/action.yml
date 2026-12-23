@@ -1,0 +1,53 @@
+name: Siteyi hazırla
+description: Tarifeyi günceller, testleri çalıştırır, deploy/out/site klasörünü kurar.
+
+outputs:
+  yeni-veri:
+    description: Tarife ya da veri kodu değiştiyse "evet"
+    value: ${{ steps.veri.outputs.yeni }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+        cache: pip
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+
+    # İnen kaynaklar ve son sürüm saklanır: her seferinde baştan indirilmez,
+    # İBB cevap vermezse site eldeki tarifeyle kurulur.
+    - uses: actions/cache@v6
+      with:
+        path: data
+        key: veri-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: veri-
+
+    - name: Kur
+      shell: bash
+      run: |
+        pip install -q -r requirements.txt
+        npm --prefix web ci --no-audit --no-fund
+
+    - name: Tarifeyi güncelle
+      id: veri
+      shell: bash
+      env:
+        TZ: Europe/Istanbul
+      run: bash deploy/veri.sh
+
+    - name: Testler
+      shell: bash
+      run: |
+        python -m unittest discover -s tests -t .
+        npm --prefix web test
+
+    - name: Siteyi kur
+      shell: bash
+      run: |
+        npm --prefix web run build
+        python deploy/hazirla.py

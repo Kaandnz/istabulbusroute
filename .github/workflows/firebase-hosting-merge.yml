@@ -1,0 +1,33 @@
+name: Yayın
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 0 * * *" # her gece 03.30 (İstanbul): yeni tarife var mı?
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Aynı anda tek yayın; başlamış olan yarıda kesilmez.
+concurrency:
+  group: yayin
+  cancel-in-progress: false
+
+jobs:
+  yayin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/hazirla
+        id: site
+      # Gece yalnızca tarife değiştiyse yüklenir.
+      - name: Firebase'e yükle
+        if: github.event_name != 'schedule' || steps.site.outputs.yeni-veri == 'evet'
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_ISTANBUL3DMAP }}
+          projectId: istanbul3dmap
+          channelId: live
