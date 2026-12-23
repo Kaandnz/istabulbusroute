@@ -3874,3 +3874,230 @@ small {
 .near-when small {
   font-size: 12.5px;
 }
+
+/* --- Ortada buluşalım --- */
+.add-friend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 8px;
+  padding: 0 14px;
+  border: 1.5px dashed var(--line);
+  border-radius: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+.add-friend .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--bus);
+}
+.meet {
+  display: grid;
+  gap: 10px;
+  margin: 10px 14px;
+}
+.map-spot {
+  --c: #ffbf2e;
+  pointer-events: none;
+}
+.map-spot span:empty {
+  display: none;
+}
+.meet li {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.meet li[data-first] {
+  box-shadow: 0 0 0 2px var(--bus);
+}
+.meet li > a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.meet li > a > b {
+  font: 600 19px/1.2 var(--narrow);
+}
+.meet-times {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  font: 600 16px/1.2 var(--narrow);
+}
+.meet-times i {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--panel);
+  font: 600 11px/1 var(--narrow);
+}
+.meet p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.meet p a {
+  color: var(--soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.primary.wide {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 52px;
+  margin: 6px 14px 14px;
+  width: calc(100% - 28px);
+  border-radius: 14px;
+  background: var(--bus);
+  color: var(--on-bus);
+  font-weight: 600;
+}
+button.primary.wide .icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* --- Manzaralı yol önerisi --- */
+.scenic {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  background: linear-gradient(100deg, #ffb46b3d, #6fafc23d);
+  font-size: 15px;
+  text-align: left;
+}
+.scenic .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.scenic > span:first-of-type {
+  flex: 1;
+}
+.scenic-lines {
+  display: flex;
+  gap: 5px;
+}
+.scenic u {
+  color: var(--soft);
+  text-underline-offset: 3px;
+}
+
+/* --- Adımların altı: uğra, haber ver, takvim --- */
+.extras {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.extras h3 {
+  margin: 0 0 8px;
+  font: 600 17px/1.2 var(--narrow);
+}
+.extras-chips,
+.extras-send {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.extras-chips button {
+  height: 42px;
+  border-radius: 12px;
+  background: var(--sunken);
+  font-weight: 500;
+}
+.extras-chips button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--panel);
+}
+.extras-chips button[data-busy] {
+  animation: guide-now 0.7s ease-in-out infinite alternate;
+}
+.extras-found {
+  margin-top: 10px;
+  font-size: 15px;
+}
+.extras-found small {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.extras-send {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 14px;
+}
+.extras-send button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  font-weight: 600;
+  font-size: 14.5px;
+}
+.extras-send .icon {
+  width: 19px;
+  height: 19px;
+}
+.legs em.visit {
+  display: block;
+  color: #2e8b57;
+  font-style: normal;
+  font-weight: 600;
+}
+.shared-note {
+  padding: 4px 20px 0;
+  font-weight: 600;
+}
+@keyframes guide-now {
+  to {
+    opacity: 0.55;
+  }
+}
+.arrived-clip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: calc(100% - 32px);
+  height: 48px;
+  margin: 14px 16px 0;
+  border-radius: 13px;
+  background: var(--sunken);
+  font-weight: 600;
+}
+.arrived-clip .icon {
+  width: 20px;
+  height: 20px;
+}
+/* Video çekilirken kart kenara çekilir, harita görünür. */
+.arrived[data-filming] {
+  background: none;
+  pointer-events: none;
+}
+.arrived[data-filming] :is(.confetti, .arrived-card > *:not(.arrived-clip)) {
+  display: none;
+}
+:root:has(.arrived[data-filming]) :is(.panel, .map-tools, .clock-pill, .mascot, .dock) {
+  opacity: 0;
+}

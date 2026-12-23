@@ -47,14 +47,15 @@ import { go, goBack, href, useRoute } from "./route";
 import { colorOf, groupOfLine, labelOf, lineOf } from "./lines";
 import { startLive, useLive } from "./live";
 import { headTo, me, useMe } from "./me";
-import { reachField } from "./map/reach";
+import { meetField, reachField } from "./map/reach";
 import { useModes } from "./modes";
-import { settings, useSettings } from "./settings";
+import { type Prefer, settings, useSettings } from "./settings";
 import { isVenue, loadVenue } from "./venues";
 import { legsOf } from "./track";
+import type { Errand } from "./engine/errand";
 import type { Going } from "./guide/Guide";
 import { journeyKey, startedTrip, stopTrip } from "./guide/trip";
-import type { Around, Journey, LineDetail, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
+import type { Around, Journey, LatLon, LineDetail, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
 
 /** Yeni ekranların kodu ilk açılışta inmez, kullanılınca iner. */
 const Guide = lazy(() => import("./guide/Guide").then((m) => ({ default: m.Guide })));
@@ -85,10 +86,16 @@ function useLoaded<T>(key: string | null, load: (signal: AbortSignal) => Promise
   return state.key === key ? state : { key: "", value: null, error: null };
 }
 
+const NOBODY: LatLon[] = [];
+const NOWHERE: { name: string; lat: number; lon: number }[] = [];
+
 export function App() {
   const route = useRoute();
   const { service, rate } = useClock();
-  const { prefer, stepfree } = useSettings();
+  const { prefer: usual, stepfree } = useSettings();
+  /** Yalnız bu arama için seçilen tercih: karttan "manzaralı yol"a geçmek kayıtlı tercihi değiştirmez. */
+  const [mood, setMood] = useState<Prefer | null>(null);
+  const prefer = mood ?? usual;
   useLang();
   const host = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<MapController | null>(null);
@@ -117,7 +124,8 @@ export function App() {
   const [step, setStep] = useState<VoyageStep | null>(null);
   /** Yola çıkıldı: konum izleniyor. */
   const [going, setGoing] = useState<Going | null>(null);
-  const watching = trip?.trip.kind === "plan" && trip.stage !== "arrived";
+  // Varış kartı açıkken de seçili yolculuk değişmesin: arkadaki kare ve video ona bağlı.
+  const watching = trip?.trip.kind === "plan";
   const [touring, setTouring] = useState<string | null>(null);
   const [found, setFound] = useState<string | null>(null);
 
@@ -137,31 +145,48 @@ export function App() {
   );
   const from = route.view === "plan" ? route.from : null;
   const to = route.view === "plan" ? route.to : null;
-  const plan = useLoaded<Plan>(
+  const asked = useLoaded<Plan>(
     from && to ? `${href(route)}/${service}/${[...groups].sort().join()}/${prefer}/${stepfree}` : null,
     (s) => loadPlan(from!, to!, service, groups, prefer, stepfree, s),
   );
+  /** Yolda uğranacak yer; kart, harita, izleme ve takip hep bu hâliyle görür. */
+  const [errand, setErrand] = useState<{ option: number; found: Errand } | null>(null);
+  useEffect(() => setErrand(null), [asked.value]);
+  const plan = useMemo(() => {
+    if (!asked.value || !errand) return asked;
+    const options = asked.value.options.map((o, i) => (i === errand.option ? { ...o, walks: o.walks.map((w, k) => (k === errand.found.walk ? errand.found.way : w)), errand: errand.found } : o));
+    return { ...asked, value: { ...asked.value, options } };
+  }, [asked.value, asked.error, errand]);
 
   // Erişim haritası çeyrek saatte bir tazelenir; zaman hızla akarken her adımda sorulmaz.
   const origin = route.view === "reach" ? route.at : null;
+  /** Ortada buluşulacak öteki kişiler. */
+  const friends = (route.view === "reach" && route.friends) || NOBODY;
+  const [friendPick, setFriendPick] = useState<number | null>(null);
+  const [meet, setMeet] = useState<{ name: string; lat: number; lon: number }[]>(NOWHERE);
   const quarter = Math.floor(clock.now() / 900);
   const settled = useRef(quarter);
   if (rate <= 60) settled.current = quarter;
   const reach = useLoaded(
     origin && index
-      ? `${origin.lat},${origin.lon}/${service}/${settled.current}/${[...groups].sort().join()}/${stepfree}`
+      ? `${[origin, ...friends].map((p) => `${p.lat},${p.lon}`).join("_")}/${service}/${settled.current}/${[...groups].sort().join()}/${stepfree}`
       : null,
     async (s) => {
-      const stops = await loadReach(origin!, settled.current * 900, service, groups, stepfree, s);
-      return reachField(origin!, stops.flatMap(([id, t]) => {
-        const stop = index!.stopById.get(id);
-        return stop ? [[stop, t] as [typeof stop, number]] : [];
-      }));
+      const fields = await Promise.all(
+        [origin!, ...friends].map(async (at) => {
+          const stops = await loadReach(at, settled.current * 900, service, groups, stepfree, s);
+          return reachField(at, stops.flatMap(([id, t]) => {
+            const stop = index!.stopById.get(id);
+            return stop ? [[stop, t] as [typeof stop, number]] : [];
+          }));
+        }),
+      );
+      return { fields, all: meetField(fields) };
     },
   );
   // Yeni saat hesaplanırken eski alan ekranda kalsın, harita yanıp sönmesin.
   const lastField = useRef<{ key: string; value: typeof reach.value }>({ key: "", value: null });
-  const originKey = origin ? `${origin.lat},${origin.lon}` : "";
+  const originKey = origin ? [origin, ...friends].map((p) => `${p.lat},${p.lon}`).join("_") : "";
   if (reach.value) lastField.current = { key: originKey, value: reach.value };
   const field = reach.value ?? (lastField.current.key === originKey ? lastField.current.value : null);
 
@@ -189,7 +214,11 @@ export function App() {
     },
   );
   const { panel } = sheet;
-  useEffect(() => setEditing(false), [from, to]);
+  useEffect(() => {
+    setEditing(false);
+    setMood(null);
+  }, [from, to]);
+  useEffect(() => setMood(null), [usual]);
 
   // Haritadan gelen olaylar her zaman güncel ekrana göre yorumlanır.
   const onGrab = useRef(() => {});
@@ -197,7 +226,13 @@ export function App() {
   const onPoint = useRef<(at: { lat: number; lon: number }) => void>(() => {});
   onPoint.current = (at) => {
     if (route.view === "reach") {
-      go({ view: "reach", at }, true);
+      if (friendPick !== null) {
+        const next = [...friends];
+        next[friendPick] = at;
+        go({ view: "reach", at: route.at, friends: next }, true);
+      } else go({ view: "reach", at, friends }, true);
+      setFriendPick(null);
+      setPicking(null);
       return;
     }
     if (route.view !== "plan") return;
@@ -314,7 +349,7 @@ export function App() {
   }, [route.view]);
   const wantsPoint =
     (route.view === "plan" && (picking !== null || (!phone && (!from || !to)))) ||
-    (route.view === "reach" && (picking !== null || (!phone && !route.at)));
+    (route.view === "reach" && (picking !== null || friendPick !== null || (!phone && !route.at)));
   useEffect(() => map?.setPicking(wantsPoint), [map, wantsPoint]);
 
   const pattern = useMemo(() => {
@@ -340,7 +375,7 @@ export function App() {
       const stops = (around.value?.stops ?? []).flatMap((s) => index!.stopById.get(s.id) ?? []);
       return { kind: "place", place, stops };
     }
-    if (route.view === "reach") return route.at ? { kind: "reach", at: route.at, field } : { kind: "city" };
+    if (route.view === "reach") return route.at ? { kind: "reach", at: route.at, friends, field: field?.all ?? null, meet: friends.length ? meet : NOWHERE } : { kind: "city" };
     if (route.view === "plan")
       return { kind: "plan", from, to, options: plan.value?.options ?? [], selected };
     if (route.view === "explore") {
@@ -349,7 +384,7 @@ export function App() {
     }
     if (route.view === "game") return quiz ? { kind: "line", ...quiz } : { kind: "city" };
     return { kind: "city" };
-  }, [quiz, route.view, route.view === "explore" ? route.trail : null, pattern, line.value, stopId, stop.value, place, around.value, originKey, field, index, from, to, plan.value, selected]);
+  }, [quiz, route.view, route.view === "explore" ? route.trail : null, pattern, line.value, stopId, stop.value, place, around.value, originKey, field, meet, index, from, to, plan.value, selected]);
   useEffect(() => {
     if (map && scene) map.setScene(scene);
   }, [map, scene]);
@@ -590,10 +625,15 @@ export function App() {
             index={index}
             names={names}
             at={route.at}
-            field={field}
+            friends={friends}
+            fields={field?.fields ?? null}
+            field={field?.all ?? null}
             failed={reach.error !== null}
-            picking={picking !== null || (!phone && !route.at)}
+            picking={friendPick === null && (picking !== null || (!phone && !route.at))}
             onPicking={() => setPicking("from")}
+            friendPicking={friendPick}
+            onFriendPicking={setFriendPick}
+            onMeet={setMeet}
           />
         ) : route.view === "explore" ? (
           route.trail && trailOf(route.trail) ? (
@@ -635,6 +675,10 @@ export function App() {
             watching={watching}
             onWatch={watch}
             onGo={setOut}
+            shared={route.view === "plan" ? route.shared : undefined}
+            onErrand={(option, found) => setErrand(found && { option, found })}
+            mood={mood}
+            onMood={setMood}
           />
         )}
       </main>
@@ -704,6 +748,7 @@ export function App() {
           trip={trip.trip}
           seen={trip.seen}
           onAgain={trip.again}
+          map={map}
           onClose={() => setTrip(null)}
           onSteps={() => {
             setTrip(null);

@@ -8,12 +8,14 @@ export type Route =
   | { view: "line"; id: string; pattern: number | null }
   | { view: "stop"; id: number }
   | { view: "place"; id: string }
-  | { view: "reach"; at: LatLon | null }
+  /** `friends`: ortada buluşulacak öteki kişiler. */
+  | { view: "reach"; at: LatLon | null; friends?: LatLon[] }
   | { view: "board"; id: number }
   | { view: "game" }
   /** `trail` boşsa bütün yerler. */
   | { view: "explore"; trail: string | null }
-  | { view: "plan"; from: LatLon | null; to: LatLon | null };
+  /** `shared`: bağlantıyla gönderilen yolculuk. */
+  | { view: "plan"; from: LatLon | null; to: LatLon | null; shared?: string };
 
 const point = (text: string | undefined): LatLon | null => {
   const [lat, lon] = (text ?? "").split(",").map(Number);
@@ -22,17 +24,17 @@ const point = (text: string | undefined): LatLon | null => {
 const text = (p: LatLon | null) => (p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : "-");
 
 function parse(hash: string): Route {
-  const [view, a, b] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  const [view, a, b, ...more] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (view === "hat" && a) return { view: "line", id: a, pattern: b ? Number(b) : null };
   if (view === "durak" && Number(a)) return { view: "stop", id: Number(a) };
   if (view === "yer" && a) return { view: "place", id: a };
-  if (view === "erisim") return { view: "reach", at: point(a) };
+  if (view === "erisim") return { view: "reach", at: point(a), friends: [b, ...more].flatMap((x) => point(x) ?? []).slice(0, 3) };
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "oyun") return { view: "game" };
   if (view === "gezi") return { view: "explore", trail: a || null };
   // Uygulama simgesine basılı tutunca: "Eve git", "İşe git".
   if (view === "git") return { view: "plan", from: null, to: null };
-  if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
+  if (view === "yol") return { view: "plan", from: point(a), to: point(b), ...(more[0] ? { shared: more[0] } : {}) };
   // Telefonda uygulama doğrudan "nereye?" diye açılır.
   if (!hash && layout() !== "wide") return { view: "plan", from: null, to: null };
   return { view: "home" };
@@ -47,7 +49,7 @@ export function href(route: Route): string {
     case "place":
       return `#/yer/${encodeURIComponent(route.id)}`;
     case "reach":
-      return `#/erisim/${text(route.at)}`;
+      return `#/erisim/${[route.at, ...(route.friends ?? [])].map(text).join("/")}`;
     case "board":
       return `#/ekran/${route.id}`;
     case "game":
@@ -55,7 +57,7 @@ export function href(route: Route): string {
     case "explore":
       return route.trail ? `#/gezi/${route.trail}` : "#/gezi";
     case "plan":
-      return `#/yol/${text(route.from)}/${text(route.to)}`;
+      return `#/yol/${text(route.from)}/${text(route.to)}${route.shared ? `/${encodeURIComponent(route.shared)}` : ""}`;
     default:
       return "#/";
   }

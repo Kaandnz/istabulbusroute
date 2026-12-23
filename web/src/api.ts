@@ -5,6 +5,7 @@
 import { landmarkPlaces } from "./alive/places";
 import { ask, give } from "./engine/client";
 import type { RawIndex } from "./engine/city";
+import type { ErrandKind, ErrandWalk } from "./engine/errand";
 import { readFile } from "./engine/files";
 import { type Network, parseNetwork } from "./engine/network";
 import { applyStreets } from "./engine/onfoot";
@@ -106,6 +107,9 @@ export async function loadTimes(...[a, b, day, groups, prefer, stepfree, signal]
     otherDays: raw.otherDays,
   };
 }
+
+/** Yürünen parçalardan birinde uğranacak yer; bulunamazsa null. */
+export const loadErrand = (kind: ErrandKind, legs: ErrandWalk[], stepfree: boolean, signal?: AbortSignal) => ask("errand", [kind, legs, stepfree], signal);
 
 /** Yakındaki duraklardan yetişilecek ilk araçlar. */
 export const loadNearby = (at: LatLon, day: Service, now: number, signal?: AbortSignal) => ask("nearby", [{ lat: at.lat, lon: at.lon }, day, Math.floor(now)], signal);

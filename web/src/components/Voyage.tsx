@@ -9,6 +9,7 @@ import { hhmm, span, upper, useClock } from "../format";
 import type { Mode } from "../types";
 import { getLang, t, useLang } from "../i18n";
 import { inkOn, labelOf, lineOf } from "../lines";
+import type { MapController } from "../map/MapController";
 import type { Leg, Voyage, VoyageStep } from "../map/voyage";
 import { href } from "../route";
 import { Miniature } from "./Explore";
@@ -247,9 +248,29 @@ const CONFETTI = Array.from({ length: 34 }, (_, i) => ({
 }));
 
 /** Varış: kısa özet ve yolda görülenler. */
-export function Arrived({ trip, seen, onAgain, onClose, onSteps }: { trip: Trip; seen: string[]; onAgain: () => void; onClose: () => void; onSteps: () => void }) {
+export function Arrived({ trip, seen, map, onAgain, onClose, onSteps }: { trip: Trip; seen: string[]; map: MapController | null; onAgain: () => void; onClose: () => void; onSteps: () => void }) {
   useLang();
   const close = useRef<HTMLButtonElement>(null);
+  /** Video: çekiliyor ya da paylaşılmaya hazır. Paylaşma menüsü yeni bir dokunuş ister, o yüzden iki adım. */
+  const [clip, setClip] = useState<null | "filming" | File>(null);
+  const [filmed, setFilmed] = useState(0);
+  const film = async () => {
+    if (!map) return;
+    const { canClip, recordTrip } = await import("../map/clip");
+    if (!canClip()) return setClip(null);
+    setClip("filming");
+    setClip(await recordTrip(map, trip, setFilmed).done);
+  };
+  const send = async (file: File) => {
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        return await navigator.share({ files: [file], text: t("{place}, kapıdan kapıya {n} dk", { place: trip.to, n: trip.minutes }) });
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+      }
+    }
+    (await import("../send")).saveFile(file, file.name);
+  };
   useEffect(() => {
     close.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -257,7 +278,7 @@ export function Arrived({ trip, seen, onAgain, onClose, onSteps }: { trip: Trip;
     return () => removeEventListener("keydown", key);
   }, []);
   return (
-    <div className="arrived" role="dialog" aria-label={t("Vardın!")}>
+    <div className="arrived" role="dialog" aria-label={t("Vardın!")} data-filming={clip === "filming" || undefined}>
       <div className="confetti" aria-hidden="true">
         {CONFETTI.map((c, i) => (
           <i key={i} style={{ left: `${c.left}%`, background: c.color, animationDelay: `${c.delay}s`, "--spin": `${c.spin}deg`, "--drift": `${c.drift}px` } as CSSProperties} />
@@ -288,6 +309,12 @@ export function Arrived({ trip, seen, onAgain, onClose, onSteps }: { trip: Trip;
               ))}
             </div>
           </>
+        )}
+        {trip.kind === "plan" && (
+          <button type="button" className="arrived-clip" disabled={clip === "filming"} onClick={() => (clip instanceof File ? void send(clip) : void film())}>
+            <Icon name={clip instanceof File ? "share" : "camera"} />
+            {clip === "filming" ? t("Video çekiliyor, %{n}", { n: Math.round(filmed * 100) }) : clip instanceof File ? t("Videoyu paylaş") : t("10 saniyelik videosunu yap")}
+          </button>
         )}
         <div className="arrived-buttons">
           <button type="button" onClick={onAgain}>

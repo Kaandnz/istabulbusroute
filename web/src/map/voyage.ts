@@ -86,6 +86,8 @@ export interface VoyageHost {
   net: Network;
   stage: Stage;
   calm: boolean;
+  /** Verilirse bütün yolculuk bu kadar saniyeye sığar; paylaşılan video için. */
+  within?: number;
 }
 
 export class Voyage {
@@ -216,6 +218,13 @@ export class Voyage {
 
   /** Parçanın ekranda kaç saniye süreceği: uzun yol uzun, bekleme kısacık. */
   private seconds(leg: Leg): number {
+    const { within } = this.host;
+    if (!within) return this.natural(leg);
+    this.squeeze ??= within / this.legs.reduce((sum, l) => sum + this.natural(l), 0);
+    return this.natural(leg) * this.squeeze;
+  }
+  private squeeze: number | null = null;
+  private natural(leg: Leg): number {
     const minutes = (leg.t1 - leg.t0) / 60;
     if (leg.kind === "wait") return Math.min(2.2, 0.9 + minutes * 0.12);
     // İlk yürüyüşün başı kameranın inişiyle geçer; kediyi görmeye de zaman kalsın.

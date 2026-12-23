@@ -139,6 +139,10 @@ export interface PlanOption {
   legs: PlanLeg[];
   /** İlk durağa, aktarmada ve son duraktan sonra yürünen yollar; `legs`ten bir fazla. `path`: sokaktan giden yol. */
   walks: { distance: number; seconds: number; path?: [lon: number, lat: number][] }[];
+  /** Yolda uğranacak yer ve hangi yürüyüşte olduğu. */
+  errand?: { walk: number; place: Place; added: number };
+  /** Vapurda, kıyıda ve köprüde geçen saniye. */
+  scenic?: number;
 }
 
 export interface Journey {
@@ -200,7 +204,7 @@ export type Scene =
   | { kind: "line"; line: LineDetail; pattern: Pattern; secret?: boolean }
   | { kind: "stop"; stop: StopInfo; lines: string[] }
   | { kind: "place"; place: Place; stops: StopInfo[] }
-  | { kind: "reach"; at: LatLon; field: ReachField | null }
+  | { kind: "reach"; at: LatLon; friends: LatLon[]; field: ReachField | null; meet: { name: string; lat: number; lon: number }[] }
   /** Gezilecek yerler; `trail` rotanın durakları ve rengi. */
   | { kind: "explore"; trail: { id: string; stops: string[]; color: string } | null }
   | {

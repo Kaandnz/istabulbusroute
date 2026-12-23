@@ -1,54 +1,102 @@
-import { useMemo } from "react";
-import type { Index } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import { type Index, searchVenues } from "../api";
 import { clock } from "../clock";
-import { hhmm, minutes, type SearchNames, serviceName, useClock } from "../format";
+import { type Meeting, meetings } from "../engine/meet";
+import { hhmm, minutes, placeTitle, type SearchNames, serviceName, useClock } from "../format";
 import { getLang, lower, t, useLang } from "../i18n";
 import { BAND_COLORS, BANDS, type ReachField, secondsAt } from "../map/reach";
 import { go, href } from "../route";
-import type { LatLon } from "../types";
-import { PlaceField } from "./PlaceField";
+import { share } from "../share";
+import type { LatLon, Place } from "../types";
+import { describe, PlaceField } from "./PlaceField";
 import { Icon, ModeToggles, Notice } from "./ui";
 
-/** Bir noktadan 15, 30, 45 ve 60 dakikada varılan yerler. */
+const LETTERS = "ABCD";
+const MOST = 3;
+
+/** Bir noktadan 15, 30, 45 ve 60 dakikada varılan yerler; arkadaş eklenince herkesin ortası. */
 export function ReachPanel(props: {
   index: Index;
   names: SearchNames;
   at: LatLon | null;
+  friends: LatLon[];
+  /** Kişi sırasıyla alanlar ve hepsinin kesişimi. */
+  fields: ReachField[] | null;
   field: ReachField | null;
   failed: boolean;
   picking: boolean;
   onPicking: () => void;
+  friendPicking: number | null;
+  onFriendPicking: (i: number | null) => void;
+  /** Bulunan ortak yerler haritada da numaralanır. */
+  onMeet: (spots: { name: string; lat: number; lon: number }[]) => void;
 }) {
   useLang();
-  const { index, at, field } = props;
+  const { index, at, field, fields, friends } = props;
   const { service } = useClock();
   const now = clock.now();
+  /** Yeri daha seçilmemiş yeni arkadaş satırı. */
+  const [adding, setAdding] = useState(false);
+  const together = friends.length > 0;
 
   const found = useMemo(() => {
-    if (!field) return null;
+    if (!field || together) return null;
     const places = index.places.map((p) => ({ p, s: secondsAt(field, p) })).filter((x) => x.s <= 3600);
     return {
       counts: BANDS.map((b) => places.filter((x) => x.p.kind !== "ilçe" && x.s <= b * 60).length),
       districts: places.filter((x) => x.p.kind === "ilçe").sort((a, b) => a.s - b.s),
     };
-  }, [field, index]);
+  }, [field, index, together]);
+  const middle = useMemo(() => (together && fields && fields.length === friends.length + 1 ? meetings(index.places, (p) => fields.map((f) => secondsAt(f, p))) : null), [fields, index, together, friends.length]);
+
+  useEffect(() => props.onMeet((middle ?? []).map((m) => ({ name: m.place.name, lat: m.place.lat, lon: m.place.lon }))), [middle]);
+
+  const setFriend = (i: number, p: LatLon | null) => {
+    const next = [...friends];
+    if (p) next[i] = p;
+    else next.splice(i, 1);
+    setAdding(false);
+    props.onFriendPicking(null);
+    go({ view: "reach", at, friends: next }, true);
+  };
+  const rows = friends.length + (adding && friends.length < MOST ? 1 : 0);
 
   return (
     <>
       <div className="plan-head reach-head">
-        <h1>{t("1 saatte nerelere gidebilirim?")}</h1>
+        <h1>{together || adding ? t("Ortada buluşalım") : t("1 saatte nerelere gidebilirim?")}</h1>
         <PlaceField
           index={index}
           names={props.names}
           letter="A"
-          label={t("Nereden")}
+          label={together || adding ? t("Sen") : t("Nereden")}
           placeholder={t("Nereden çıkıyorsun?")}
           at={at}
           picking={props.picking}
           onPicking={props.onPicking}
-          onPick={(p) => go({ view: "reach", at: p }, true)}
+          onPick={(p) => go({ view: "reach", at: p, friends }, true)}
         />
-        <ModeToggles compact />
+        {Array.from({ length: rows }, (_, i) => (
+          <PlaceField
+            key={i}
+            index={index}
+            names={props.names}
+            letter={LETTERS[i + 1] as "B"}
+            label={t("Arkadaşın")}
+            placeholder={t("Arkadaşın nerede?")}
+            at={friends[i] ?? null}
+            picking={props.friendPicking === i}
+            onPicking={() => props.onFriendPicking(i)}
+            onPick={(p) => setFriend(i, p)}
+          />
+        ))}
+        {at && rows < MOST && !(adding && rows > friends.length) && (
+          <button type="button" className="add-friend" onClick={() => setAdding(true)}>
+            <Icon name="plus" />
+            {together ? t("Bir kişi daha ekle") : t("Arkadaş ekle, ortada buluşun")}
+          </button>
+        )}
+        {!together && <ModeToggles compact />}
       </div>
       {!at ? (
         <p className="hint pad">
@@ -56,6 +104,8 @@ export function ReachPanel(props: {
         </p>
       ) : props.failed ? (
         <Notice>{t("Hesaplanamadı. Bağlantını kontrol edip tekrar dene.")}</Notice>
+      ) : together ? (
+        <Middle found={middle} people={[at, ...friends]} index={index} now={now} />
       ) : !found ? (
         <p className="hint pad">{t("Hesaplanıyor…")}</p>
       ) : (
@@ -91,5 +141,67 @@ export function ReachPanel(props: {
         </div>
       )}
     </>
+  );
+}
+
+/** Herkese en adil beş yer; altlarında yakındaki kafeler. */
+function Middle({ found, people, index, now }: { found: Meeting[] | null; people: LatLon[]; index: Index; now: number }) {
+  const [sent, setSent] = useState(false);
+  if (!found) return <p className="hint pad">{t("Hesaplanıyor…")}</p>;
+  if (!found.length) return <Notice>{t("Bu saatte bir saat içinde herkesin varabildiği bir yer yok.")}</Notice>;
+  const best = found[0];
+  return (
+    <div className="scroll">
+      <h2>{t("{time} çıkışla herkese en adil yerler", { time: hhmm(now) })}</h2>
+      <ol className="meet">
+        {found.map((m, i) => (
+          <MeetRow key={m.place.id} meeting={m} first={i === 0} from={people[0]} />
+        ))}
+      </ol>
+      <p className="hint">{t("Süreler tarifeye göre, kapıdan kapıya.")}</p>
+      <button
+        type="button"
+        className="primary wide"
+        onClick={async () => {
+          const text = t("{place} ortamız: {times}", { place: placeTitle(best.place), times: best.times.map((s, i) => `${describe(people[i], index)} ${minutes(s)} ${t("dk")}`).join(", ") });
+          setSent((await share(text, location.href)) === "copied");
+        }}
+      >
+        <Icon name="share" />
+        {sent ? t("Bağlantı kopyalandı") : t("Arkadaşına gönder")}
+      </button>
+    </div>
+  );
+}
+
+function MeetRow({ meeting: { place, times }, first, from }: { meeting: Meeting; first: boolean; from: LatLon }) {
+  const [cafes, setCafes] = useState<Place[]>([]);
+  useEffect(() => {
+    const abort = new AbortController();
+    searchVenues("kafe", { lat: place.lat, lon: place.lon }, abort.signal).then((list) => setCafes(list.slice(0, 3)), () => {});
+    return () => abort.abort();
+  }, [place.id]);
+  return (
+    <li data-first={first || undefined}>
+      <a href={href({ view: "plan", from, to: { lat: place.lat, lon: place.lon } })}>
+        <b>{placeTitle(place)}</b>
+        <span className="meet-times">
+          {times.map((s, i) => (
+            <span key={i}>
+              <i>{LETTERS[i]}</i> {t("{n} dk", { n: minutes(s) })}
+            </span>
+          ))}
+        </span>
+      </a>
+      {cafes.length > 0 && (
+        <p>
+          {cafes.map((c) => (
+            <a key={c.id} href={href({ view: "place", id: c.id })}>
+              {c.name}
+            </a>
+          ))}
+        </p>
+      )}
+    </li>
   );
 }

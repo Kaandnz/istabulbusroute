@@ -1,5 +1,9 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
-import type { Index } from "../api";
+import { type Index, loadErrand, loadTimes } from "../api";
+import type { Errand, ErrandKind, ErrandWalk } from "../engine/errand";
+import { journeyKey } from "../guide/trip";
+import { addToCalendar, linkTo, messageFor } from "../send";
+import { share } from "../share";
 import { clock, DAY_SECONDS } from "../clock";
 import { type Card, type Fare, fareOf } from "../fare";
 import { atStop, atTime, distance, hhmm, minutes, money, type SearchNames, serviceName, span, useClock, wait } from "../format";
@@ -50,6 +54,12 @@ export function PlanPanel(props: {
   onSelect: (option: number) => void;
   onWatch: (option: PlanOption, journey: Journey, fare: string) => void;
   onGo: (option: PlanOption, journey: Journey) => void;
+  /** Yalnız bu arama için geçerli tercih; null ise kayıtlı olan. */
+  mood: Prefer | null;
+  onMood: (mood: Prefer | null) => void;
+  /** Bağlantıyla gönderilen yolculuğun anahtarı. */
+  shared: string | undefined;
+  onErrand: (option: number, found: Errand | null) => void;
 }) {
   useLang();
   const { index, names, from, to, plan } = props;
@@ -146,6 +156,11 @@ export function PlanPanel(props: {
             onSelect={props.onSelect}
             onWatch={props.onWatch}
             onGo={props.onGo}
+            mood={props.mood}
+            onMood={props.onMood}
+            shared={props.shared}
+            target={describe(to, index)}
+            onErrand={props.onErrand}
           />
         ) : props.failed ? (
           <Notice>{t("Yolculuk aranamadı. Bağlantını kontrol edip noktayı yeniden seç.")}</Notice>
@@ -212,7 +227,7 @@ function QuickPlaces({ index }: { index: Index }) {
   );
 }
 
-const PREFER: Record<Prefer, string> = { fast: "En hızlı", walk: "Az yürüme", few: "Az aktarma" };
+const PREFER: Record<Prefer, string> = { fast: "En hızlı", walk: "Az yürüme", few: "Az aktarma", scenic: "Manzaralı" };
 const CARDS: Record<Card, string> = { full: "Tam", student: "Öğrenci", social: "Sosyal" };
 
 const changed = (f: Filters) => f.arriveBy != null || f.directOnly || f.line != null || settings.get().prefer !== "fast" || settings.get().stepfree;
@@ -350,6 +365,11 @@ function Results(props: {
   onSelect: (option: number) => void;
   onWatch: (option: PlanOption, journey: Journey, fare: string) => void;
   onGo: (option: PlanOption, journey: Journey) => void;
+  mood: Prefer | null;
+  onMood: (mood: Prefer | null) => void;
+  shared: string | undefined;
+  target: string;
+  onErrand: (option: number, found: Errand | null) => void;
 }) {
   const { plan, stops, onSelect } = props;
   const { arriveBy, directOnly, line } = props.filters;
@@ -387,9 +407,11 @@ function Results(props: {
 
   // Seçili sefer listeden düşünce (saat ilerledi, süzgeç değişti) sıradaki yolculuğa geç.
   // İzlenen yolculuk, aracı kalkınca "geçmiş" sayılıp listeden düşmesin.
-  const pinned = props.watching ? plan.journeys.find((j) => keyOf(j) === picked) : undefined;
+  // Bağlantıyla gelen yolculuk, saati geçmiş olsa da gönderenin gördüğü gibi en üstte açılır.
+  const sent = useMemo(() => (props.shared ? plan.journeys.find((j) => journeyKey(plan.options[j.option], j) === props.shared) : undefined), [plan, props.shared]);
+  const pinned = props.watching ? plan.journeys.find((j) => keyOf(j) === picked) : picked === null ? sent : undefined;
   const shown = pinned && !upcoming.includes(pinned) ? [pinned, ...upcoming] : upcoming;
-  const current = shown.find((j) => keyOf(j) === picked) ?? shown[0];
+  const current = shown.find((j) => keyOf(j) === picked) ?? pinned ?? shown[0];
   const option = current?.option ?? -1;
   useEffect(() => onSelect(option), [option]);
 
@@ -425,6 +447,7 @@ function Results(props: {
       {!wholeDay && nextIn >= 2 * 3600 && (
         <p className="hint">{t("Sıradaki sefere {n} saatten fazla var.", { n: Math.floor(nextIn / 3600) })}</p>
       )}
+      {sent && current === sent && <p className="hint shared-note">{t("Sana gönderilen yolculuk")}</p>}
       <ul className="trips">
         {visible.map((j) => (
           <JourneyCard
@@ -440,6 +463,21 @@ function Results(props: {
             onSteps={props.onSteps}
             onOpen={() => setPicked(keyOf(j))}
             onGo={() => props.onGo(plan.options[j.option], j)}
+            extras={
+              <Extras
+                plan={plan}
+                journey={j}
+                from={props.from}
+                to={props.to}
+                target={props.target}
+                onErrand={(option, found) => {
+                  // Uğrayınca süre uzar, sıralama değişebilir; bakılan yolculuk yerinde kalsın.
+                  setPicked(keyOf(j));
+                  props.onErrand(option, found);
+                }}
+              />
+            }
+            view={arriveBy == null && !wholeDay && !line && !directOnly ? <Scenic plan={plan} from={props.from} to={props.to} now={now} mood={props.mood} onMood={props.onMood} /> : null}
             when={arriveBy == null && !wholeDay && !line && !directOnly ? <When plan={plan} from={props.from} to={props.to} now={now} current={current} onPick={(x) => setPicked(keyOf(x))} /> : null}
             onWatch={(fare) => {
               setPicked(keyOf(j));
@@ -487,6 +525,10 @@ function JourneyCard(props: {
   onSteps: (on: boolean) => void;
   onWatch: (fare: string) => void;
   onGo: () => void;
+  /** Uğrama, paylaşma, takvim. */
+  extras: ReactNode;
+  /** Manzaralı yol önerisi. */
+  view: ReactNode;
   /** Kaçta çıksam grafiği. */
   when: ReactNode;
 }) {
@@ -547,6 +589,7 @@ function JourneyCard(props: {
         {fare && <span>{fareText(fare)}</span>}
         {packed && <span className="packed">{t("kalabalık saat")}</span>}
       </p>
+      {props.view}
       <div className="best-buttons">
         {phone && (
           <button type="button" className="primary" aria-expanded={props.steps} onClick={() => props.onSteps(!props.steps)}>
@@ -568,10 +611,137 @@ function JourneyCard(props: {
           </span>
         </button>
       )}
+      {props.steps && props.extras}
       {props.when}
     </li>
   );
 }
+
+const ERRANDS: [ErrandKind, string][] = [["eczane", "Eczane"], ["market", "Market"], ["fırın", "Fırın"], ["postane", "Postane"]];
+
+/** Adımların altı: yolda uğra, geleceğini haber ver, takvime ekle. */
+function Extras({ plan, journey, from, to, target, onErrand }: { plan: Plan; journey: Journey; from: LatLon; to: LatLon; target: string; onErrand: (option: number, found: Errand | null) => void }) {
+  const option = plan.options[journey.option];
+  const { stepfree } = useSettings();
+  const [state, setState] = useState<{ kind: ErrandKind; none: boolean } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [out, home] = doorOf(plan, journey);
+  const { errand } = option;
+  const kind = errand ? (errand.place.kind as ErrandKind) : null;
+  const seek = async (next: ErrandKind) => {
+    onErrand(journey.option, null);
+    if (kind === next) return setState(null);
+    setState({ kind: next, none: false });
+    const { legs, walks } = option;
+    // Uğrama eklenmişken yeniden aranırsa yürüyüşler ilk hâlinden ölçülür.
+    const last = walks.length - 1;
+    const places: ErrandWalk[] = walks.map((w, i) => ({
+      walk: i,
+      from: i ? pointOf(legs[i - 1].alight) : from,
+      to: i === last ? to : pointOf(legs[i].board),
+      seconds: errand?.walk === i ? w.seconds - errand.added : w.seconds,
+      spare: i === 0 || i === last ? null : journey.times[i * 2] - journey.times[i * 2 - 1] - w.seconds,
+    }));
+    const found = await loadErrand(next, places, stepfree).catch(() => null);
+    if (found) {
+      onErrand(journey.option, found);
+      setState(null);
+    } else setState({ kind: next, none: true });
+  };
+  const link = linkTo(option, journey, to);
+  return (
+    <div className="extras">
+      <h3>{t("Yolda uğra")}</h3>
+      <div className="extras-chips" role="group" aria-label={t("Yolda uğra")}>
+        {ERRANDS.map(([id, name]) => (
+          <button key={id} type="button" aria-pressed={kind === id} data-busy={(state?.kind === id && !state.none) || undefined} onClick={() => void seek(id)}>
+            {t(name)}
+          </button>
+        ))}
+      </div>
+      {errand && (
+        <p className="extras-found">
+          <b>{errand.place.name}</b>{" "}
+          {errand.added < 45 ? t("yolu uzatmıyor") : t("yolu {n} dk uzatır", { n: minutes(errand.added) })}
+          <small>{t("Açık olup olmadığını bilmiyoruz, gitmeden bak. İçeride geçen süre eklenmedi.")}</small>
+        </p>
+      )}
+      {state?.none && <p className="extras-found">{t("Bu yolun üstünde uygun bir yer bulunamadı.")}</p>}
+      <div className="extras-send">
+        <button type="button" onClick={async () => setCopied((await share(messageFor(option, home, target), link)) === "copied")}>
+          <Icon name="share" />
+          {copied ? t("Kopyalandı") : t("Geleceğimi haber ver")}
+        </button>
+        <button type="button" onClick={() => addToCalendar(option, journey, out, home, target, link)}>
+          <Icon name="calendar" />
+          {t("Takvime ekle")}
+        </button>
+      </div>
+    </div>
+  );
+}
+const pointOf = ({ lat, lon }: LatLon): LatLon => ({ lat, lon });
+
+/** En hızlıdan en çok bu kadar uzunsa manzaralı yol kendini önerir. */
+const WORTH_THE_VIEW = 15 * 60;
+
+/** "Manzaralı yol: vapurla 57 dk, 7 dk uzun". Dokununca yalnız bu yolculuk için geçilir. */
+function Scenic({ plan, from, to, now, mood, onMood }: { plan: Plan; from: LatLon; to: LatLon; now: number; mood: Prefer | null; onMood: (m: Prefer | null) => void }) {
+  const { prefer, stepfree } = useSettings();
+  const groups = useModes();
+  const [other, setOther] = useState<Plan | null>(null);
+  const active = (mood ?? prefer) === "scenic";
+  const slot = Math.floor(now / 600);
+  useEffect(() => {
+    setOther(null);
+    if (active) return;
+    const abort = new AbortController();
+    const timer = setTimeout(() => loadTimes(from, to, clock.service, groups, "scenic", stepfree, abort.signal).then(setOther, () => {}), 350);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [plan, active]);
+  const offer = useMemo(() => {
+    if (!other) return null;
+    /** Yarım saat içinde çıkılan, en erken varan. */
+    const soon = (p: Plan) =>
+      p.journeys
+        .map((j) => ({ option: p.options[j.option], door: doorOf(p, j) }))
+        .filter((x) => x.door[0] >= now && x.door[0] < now + 2100)
+        .sort((a, b) => a.door[1] - b.door[1]);
+    const [quick, pretty] = [soon(plan)[0], soon(other).find((x) => (x.option.scenic ?? 0) >= 480)];
+    if (!quick || !pretty) return null;
+    const took = (x: { door: [number, number] }) => x.door[1] - x.door[0];
+    const longer = took(pretty) - took(quick);
+    // Zaten manzaralıysa ya da çok uzunsa önermeye değmez.
+    if ((quick.option.scenic ?? 0) + 300 >= (pretty.option.scenic ?? 0) || longer > WORTH_THE_VIEW) return null;
+    return { option: pretty.option, took: span(...pretty.door), longer: Math.max(0, minutesOf(longer)) };
+  }, [other, plan, slot]);
+  if (mood === "scenic")
+    return (
+      <button type="button" className="scenic" data-on onClick={() => onMood(null)}>
+        <Icon name="camera" />
+        <span>{t("Manzaralı yoldasın")}</span>
+        <u>{t("En hızlıya dön")}</u>
+      </button>
+    );
+  if (!offer) return null;
+  return (
+    <button type="button" className="scenic" onClick={() => onMood("scenic")}>
+      <Icon name="camera" />
+      <span>
+        <b>{t("Manzaralı yol")}</b> {offer.longer > 0 ? t("{n} dk, {m} dk uzun", { n: offer.took, m: offer.longer }) : t("{n} dk, uzatmıyor", { n: offer.took })}
+      </span>
+      <span className="scenic-lines">
+        {offer.option.legs.map((leg) => (
+          <Badge key={leg.pattern} id={leg.line} />
+        ))}
+      </span>
+    </button>
+  );
+}
+const minutesOf = (seconds: number) => Math.round(seconds / 60);
 
 function Steps({ journey: j, option, out, home, stops }: { journey: Journey; option: PlanOption; out: number; home: number; stops: Map<number, StopInfo> }) {
   const { legs, walks } = option;
@@ -593,12 +763,13 @@ function Steps({ journey: j, option, out, home, stops }: { journey: Journey; opt
     return faults ? <em className="warn">{t("{n} asansör arızalı veya bakımda", { n: faults })}</em> : null;
   };
   const crowd = legs.map((leg, i) => crowdAt(live, leg.line, j.times[i * 2]) ?? 0);
+  const visit = (walk: number) => option.errand?.walk === walk && <em className="visit">{t("Yolda uğra: {place}", { place: option.errand.place.name })}</em>;
   return (
     <ol className="legs">
       <li data-leg="walk">
         <span>
           <time>{hhmm(day(out))}</time>{" "}
-          {tx("Çık, {stop} yürü", { stop: at(legs[0].board, "to") })} {lift(legs[0].board)}
+          {tx("Çık, {stop} yürü", { stop: at(legs[0].board, "to") })} {lift(legs[0].board)} {visit(0)}
         </span>
         <small>{distance(walks[0].distance)}</small>
       </li>
@@ -641,7 +812,7 @@ function Steps({ journey: j, option, out, home, stops }: { journey: Journey; opt
                               : at(next.board, "to"),
                         distance: distance(walks[i + 1].distance),
                       })}{" "}
-                  {lift(leg.alight) ?? lift(next.board)}
+                  {lift(leg.alight) ?? lift(next.board)} {visit(i + 1)}
                 </span>
                 <small>{t("{n} dk aktarma", { n: span(off, j.times[i * 2 + 2]) })}</small>
               </li>
@@ -652,7 +823,7 @@ function Steps({ journey: j, option, out, home, stops }: { journey: Journey; opt
       <li data-leg="walk">
         <span>
           <time>{hhmm(arrive(j))}</time> {tx("{stop} in, yürü", { stop: at(legs[last].alight, "at") })}{" "}
-          {lift(legs[last].alight)}
+          {lift(legs[last].alight)} {visit(last + 1)}
         </span>
         <small>{distance(walks[last + 1].distance)}</small>
       </li>

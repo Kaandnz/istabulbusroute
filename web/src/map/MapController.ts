@@ -859,20 +859,20 @@ export class MapController {
   }
 
   /** Planlanan yolculuğu baştan sona oynatır. */
-  play(legs: Leg[], report: (step: VoyageStep) => void, done: (finished: boolean, seen: string[]) => void): boolean {
+  play(legs: Leg[], report: (step: VoyageStep) => void, done: (finished: boolean, seen: string[]) => void, within?: number): boolean {
     if (!this.stage || !this.net) return false;
     const key = this.sceneKey;
-    this.travel(legs, true, (scene) => this.keyOf(scene) === key, report, done);
+    this.travel(legs, true, (scene) => this.keyOf(scene) === key, report, done, within);
     return true;
   }
 
-  private travel(legs: Leg[], directed: boolean, keep: (scene: Scene) => boolean, report: (step: VoyageStep) => void, done: (finished: boolean, seen: string[]) => void) {
+  private travel(legs: Leg[], directed: boolean, keep: (scene: Scene) => boolean, report: (step: VoyageStep) => void, done: (finished: boolean, seen: string[]) => void, within?: number) {
     this.leave();
     this.stopTour();
     this.arrived = false;
     this.map.stop();
     const run: Voyage = new Voyage(
-      { map: this.map, container: this.container, net: this.net!, stage: this.stage!, calm: reducedMotion() },
+      { map: this.map, container: this.container, net: this.net!, stage: this.stage!, calm: reducedMotion(), within },
       legs,
       directed,
       report,
@@ -1477,7 +1477,7 @@ export class MapController {
       case "place":
         return `place:${scene.place.id}`;
       case "reach":
-        return `reach:${scene.at.lat},${scene.at.lon}:${scene.field ? 1 : 0}`;
+        return `reach:${[scene.at, ...scene.friends].map((p) => `${p.lat},${p.lon}`).join("_")}:${scene.field ? 1 : 0}`;
       case "explore":
         return `explore:${scene.trail?.id ?? ""}`;
       case "plan": {
@@ -1566,7 +1566,9 @@ export class MapController {
       for (const s of scene.stops) stops.push(stopFeature(s, paintOfKind(s.kind), { end: false }));
       if (!this.stage || !landmarkOf(scene.place.id)) this.addEnd("", scene.place);
     } else if (scene.kind === "reach") {
-      this.addEnd("", scene.at);
+      this.addEnd(scene.friends.length ? "A" : "", scene.at);
+      scene.friends.forEach((f, i) => this.addEnd("BCD"[i], f));
+      scene.meet.forEach((m, i) => this.addSpot(i + 1, m));
     } else if (scene.kind === "explore") {
       scene.trail?.stops.forEach((id, i) => this.addStop(i + 1, spotOf(id), scene.trail!.color));
     } else if (scene.kind === "plan") {
@@ -1618,6 +1620,7 @@ export class MapController {
         if (scene.from) walk(scene.from, first, 0);
         if (scene.to) walk(final, scene.to, last + 1);
       }
+      if (chosen?.errand) this.addSpot(0, chosen.errand.place);
       if (scene.from) this.addEnd("A", scene.from);
       if (scene.to) this.addEnd("B", scene.to);
     }
@@ -1691,6 +1694,15 @@ export class MapController {
       e.stopPropagation();
       this.events.onLandmark(where.id);
     });
+    this.markers.push(new Marker({ element, anchor: "bottom", offset: [0, -4] }).setLngLat([where.lon, where.lat]).addTo(this.map));
+  }
+
+  /** Ortada buluşulacak yer: numarası ve adı. */
+  private addSpot(n: number, where: { name: string; lat: number; lon: number }) {
+    const element = document.createElement("div");
+    element.className = "map-stop map-spot";
+    element.innerHTML = `<i>${n || "✓"}</i><span></span>`;
+    element.querySelector("span")!.textContent = n <= 1 ? where.name : "";
     this.markers.push(new Marker({ element, anchor: "bottom", offset: [0, -4] }).setLngLat([where.lon, where.lat]).addTo(this.map));
   }
 
@@ -1871,7 +1883,10 @@ export class MapController {
     } else if (scene.kind === "reach") {
       // Bir saatlik alanın tamamı değil, 45 dakikalık çekirdeği ekrana sığsın.
       const f = scene.field;
-      if (f) {
+      if (scene.friends.length) {
+        // Herkes ve ortadaki alan birlikte görünsün.
+        for (const p of [scene.at, ...scene.friends]) bounds.extend([p.lon - 0.02, p.lat - 0.015]).extend([p.lon + 0.02, p.lat + 0.015]);
+      } else if (f) {
         const k = 0.36;
         bounds.extend([scene.at.lon - (scene.at.lon - f.west) * k - 0.02, scene.at.lat - (scene.at.lat - f.south) * k - 0.02]);
         bounds.extend([scene.at.lon + (f.east - scene.at.lon) * k + 0.02, scene.at.lat + (f.north - scene.at.lat) * k + 0.02]);

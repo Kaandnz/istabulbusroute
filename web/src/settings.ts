@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { Card } from "./fare";
 import type { LatLon } from "./types";
 
-export type Prefer = "fast" | "walk" | "few";
+export type Prefer = "fast" | "walk" | "few" | "scenic";
 export interface SavedPlace extends LatLon {
   name: string;
 }
