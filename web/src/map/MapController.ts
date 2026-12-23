@@ -388,6 +388,7 @@ export class MapController {
       this.map.on(grab, () => {
         this.stopTour();
         this.touched = true;
+        if (this.guided) this.guided.free = performance.now() + 12_000;
         if (grab === "dragstart" && !this.voyage) this.events.onGrab();
       });
     this.map.on("move", () => (this.dirty = true));
@@ -424,7 +425,7 @@ export class MapController {
     const first = this.padding.left + this.padding.right + this.padding.bottom === 0;
     const { top, bottom } = this.padding;
     this.padding = padding;
-    if (this.shot || this.wanted || this.arrived) refit = false;
+    if (this.shot || this.wanted || this.arrived || this.guided) refit = false;
     if (refit && this.ready && !first && !this.touched && !this.voyage && !this.touring && (top !== padding.top || bottom !== padding.bottom) && this.framed()) this.fitScene(520, true);
     this.container.style.setProperty("--map-pad-bottom", `${padding.bottom}px`);
     this.container.style.setProperty("--map-pad-right", `${padding.right}px`);
@@ -673,7 +674,8 @@ export class MapController {
     Object.assign(stage.state, {
       clock: t,
       night: 1 - this.light,
-      motion: !reducedMotion(),
+      // Yoldayken ekran uzun süre açık kalır; dalga ve martı durur ki pil dayansın.
+      motion: !reducedMotion() && !this.guided,
       sky: sky.sky,
       strength: sky.strength,
       wind: sky.wind,
@@ -892,6 +894,34 @@ export class MapController {
     this.voyage = { run, keep };
     this.roadNames(false);
     this.hideTip();
+  }
+
+  private guided: { angle: number; free: number } | null = null;
+  /** Yoldayım: kedi kullanıcının yerinde durur, harita onu arkasından izler. Elle kaydırılınca bir süre bırakır. */
+  follow(at: LatLon | null, heading: number | null = null) {
+    const traveller = this.stage?.traveller;
+    if (!at) {
+      if (!this.guided) return;
+      this.guided = null;
+      traveller?.end();
+      if (!this.destroyed) this.fitScene(1200, true);
+      return;
+    }
+    const first = !this.guided;
+    this.guided ??= { angle: this.map.getBearing(), free: 0 };
+    if (heading !== null) this.guided.angle = heading;
+    if (first) traveller?.begin("#d3202e");
+    const before = traveller?.walk;
+    const moving = !!before && Math.hypot((before.lon - at.lon) * 84010, (before.lat - at.lat) * 111050) > 0.6;
+    if (traveller) traveller.walk = { lon: at.lon, lat: at.lat, angle: ((90 - this.guided.angle) * Math.PI) / 180, moving };
+    this.dirty = true;
+    if (performance.now() < this.guided.free) return;
+    const h = this.container.clientHeight;
+    this.map.easeTo({
+      center: [at.lon, at.lat], zoom: 16.4, pitch: this.canTilt ? 58 : 0, bearing: this.canTilt ? this.guided.angle : 0,
+      padding: layout() === "wide" ? { left: 440, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: h * 0.12, bottom: h * 0.4 },
+      duration: reducedMotion() ? 0 : first ? 1600 : 1000, ...(first ? {} : { easing: (x: number) => x }), essential: true,
+    }); // prettier-ignore
   }
 
   private arrived = false;
@@ -1807,7 +1837,7 @@ export class MapController {
 
   private fitScene(duration: number, force = false) {
     const { scene } = this;
-    if (this.shot || this.wanted) return;
+    if (this.shot || this.wanted || this.guided) return;
     this.touched = false;
     if (this.vacant && this.portrait && this.stage && this.canTilt) {
       this.overlook(duration && 2000);

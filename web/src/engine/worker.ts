@@ -7,6 +7,7 @@ import type { Group, LatLon, Service } from "../types.ts";
 import { City, type RawIndex } from "./city.ts";
 import { lineDetail, stopDetail } from "./detail.ts";
 import { readFile } from "./files.ts";
+import { nearby } from "./nearby.ts";
 import { parseNetwork } from "./network.ts";
 import { Planner, type Prefer } from "./planner.ts";
 import { Streets } from "./streets.ts";
@@ -62,6 +63,10 @@ const answers = {
     (await planner()).planner.plan({ from, to, service, groups: new Set(groups), prefer, stepfree }),
   reach: async (at: LatLon, when: number, service: Service, groups: Group[], stepfree: boolean) =>
     (await planner()).planner.reach(at, when, service, new Set(groups), stepfree),
+  nearby: async (at: LatLon, service: Service, now: number) => {
+    const { planner: p, city } = await planner();
+    return nearby(p, city, at, service, now);
+  },
   around: async (at: LatLon, service: Service) => (await planner()).planner.around(at, service),
   line: async (id: string) => lineDetail((await planner()).city, id),
   stop: async (id: number, service: Service) => stopDetail((await planner()).city, id, service),

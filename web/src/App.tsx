@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useBack } from "./back";
 import {
   type Index,
@@ -49,10 +49,15 @@ import { startLive, useLive } from "./live";
 import { headTo, me, useMe } from "./me";
 import { reachField } from "./map/reach";
 import { useModes } from "./modes";
-import { useSettings } from "./settings";
+import { settings, useSettings } from "./settings";
 import { isVenue, loadVenue } from "./venues";
 import { legsOf } from "./track";
+import type { Going } from "./guide/Guide";
+import { journeyKey, startedTrip, stopTrip } from "./guide/trip";
 import type { Around, Journey, LineDetail, Meta, Pattern, Place, Plan, PlanOption, Scene, StopDetail } from "./types";
+
+/** Yeni ekranların kodu ilk açılışta inmez, kullanılınca iner. */
+const Guide = lazy(() => import("./guide/Guide").then((m) => ({ default: m.Guide })));
 
 type Loaded<T> = { key: string; value: T | null; error: "missing" | "failed" | null };
 
@@ -110,6 +115,8 @@ export function App() {
   /** Oynayan yolculuk: önce kart okutulur, sonra yola çıkılır, en sonda varış özeti görünür. */
   const [trip, setTrip] = useState<{ trip: Trip; stage: "boarding" | "going" | "arrived"; seen: string[]; again: () => void } | null>(null);
   const [step, setStep] = useState<VoyageStep | null>(null);
+  /** Yola çıkıldı: konum izleniyor. */
+  const [going, setGoing] = useState<Going | null>(null);
   const watching = trip?.trip.kind === "plan" && trip.stage !== "arrived";
   const [touring, setTouring] = useState<string | null>(null);
   const [found, setFound] = useState<string | null>(null);
@@ -349,7 +356,7 @@ export function App() {
 
   // Araçtayken ve turda paneller çekilir, harita bütün ekranı alır.
   const intro = useOpening();
-  const cinema = (trip !== null && trip.stage !== "arrived") || touring !== null;
+  const cinema = (trip !== null && trip.stage !== "arrived") || touring !== null || going !== null;
   useEffect(() => {
     document.documentElement.dataset.cinema = String(cinema);
   }, [cinema]);
@@ -362,7 +369,7 @@ export function App() {
       setTrip(null);
     }
   };
-  useBack(cinema, leave);
+  useBack(cinema && !going, leave);
   useEffect(() => {
     if (!trip) map?.settle();
   }, [trip]);
@@ -425,6 +432,33 @@ export function App() {
       (report, done) => map.play(legs, report, done),
     );
   };
+
+  const setOut = (option: PlanOption, journey: Journey) => {
+    if (!index || !from || !to || trip) return;
+    startedTrip(journeyKey(option, journey));
+    setGoing({ option, journey, from, to, target: describe(to, index) });
+  };
+  // Simgenin kısayolu: kayıtlı eve ya da işe, bulunulan yerden.
+  useEffect(() => {
+    const shortcut = () => {
+      const which = location.hash.match(/^#\/git\/(ev|is)$/)?.[1];
+      if (!which) return;
+      const place = which === "ev" ? settings.get().home : settings.get().work;
+      go({ view: "plan", from: null, to: null }, true);
+      if (place) void headTo({ lat: place.lat, lon: place.lon });
+      else setNote(t(which === "ev" ? "Önce evini kaydet: evinin yerini ara, sonra Ev olarak kaydet." : "Önce işini kaydet: iş yerini ara, sonra İş olarak kaydet."));
+    };
+    shortcut();
+    addEventListener("hashchange", shortcut);
+    return () => removeEventListener("hashchange", shortcut);
+  }, []);
+  // Telefon sekmeyi kapatıp yeniden açtıysa yolculuk kaldığı yerden sürer.
+  useEffect(() => {
+    if (!plan.value || going || trip || !index) return;
+    const key = startedTrip();
+    const journey = key && plan.value.journeys.find((j) => journeyKey(plan.value!.options[j.option], j) === key);
+    if (journey) setOut(plan.value.options[journey.option], journey);
+  }, [plan.value, index]);
 
   const board = (p: Pattern) => {
     if (!map || trip) return;
@@ -600,6 +634,7 @@ export function App() {
             onSelect={setSelected}
             watching={watching}
             onWatch={watch}
+            onGo={setOut}
           />
         )}
       </main>
@@ -631,6 +666,19 @@ export function App() {
       {layering && <Layers meta={phone ? meta : null} tilted={() => map?.tilt ?? false} onTilt={() => map?.toggleTilt()} onClose={() => setLayering(false)} />}
       {route.view === "board" && <Board stop={stop.value} />}
       {!phone && cat}
+      {going && (
+        <Suspense fallback={null}>
+          <Guide
+            going={going}
+            ask={{ service, groups, prefer, stepfree }}
+            map={map}
+            onClose={() => {
+              stopTrip();
+              setGoing(null);
+            }}
+          />
+        </Suspense>
+      )}
       {trip?.stage === "boarding" && (
         <Boarding
           trip={trip.trip}

@@ -94,14 +94,25 @@ export const loadAround = (at: LatLon, day: Service, signal?: AbortSignal): Prom
 export const loadReach = (at: LatLon, when: number, day: Service, groups: ReadonlySet<Group>, stepfree: boolean, signal?: AbortSignal) =>
   ask("reach", [at, Math.floor(when), day, [...groups], stepfree], signal);
 
-export async function loadPlan(a: LatLon, b: LatLon, day: Service, groups: ReadonlySet<Group>, prefer: Prefer, stepfree: boolean, signal?: AbortSignal): Promise<Plan> {
+type PlanArgs = [a: LatLon, b: LatLon, day: Service, groups: ReadonlySet<Group>, prefer: Prefer, stepfree: boolean, signal?: AbortSignal];
+
+/** Yalnız tarifeyle, sokaklara bakmadan: süre karşılaştırmaları için. */
+export async function loadTimes(...[a, b, day, groups, prefer, stepfree, signal]: PlanArgs): Promise<Plan> {
   const raw = await ask("plan", [a, b, day, [...groups], prefer, stepfree], signal);
   // Her güzergâhın çizgisi bir kez gelir; kullanan parçalara burada dağıtılır.
-  const plan: Plan = {
+  return {
     options: raw.options.map((o) => ({ ...o, legs: o.legs.map((leg) => ({ ...leg, shape: raw.shapes[leg.pattern] })) })),
     journeys: raw.journeys,
     otherDays: raw.otherDays,
   };
+}
+
+/** Yakındaki duraklardan yetişilecek ilk araçlar. */
+export const loadNearby = (at: LatLon, day: Service, now: number, signal?: AbortSignal) => ask("nearby", [{ lat: at.lat, lon: at.lon }, day, Math.floor(now)], signal);
+
+export async function loadPlan(...args: PlanArgs): Promise<Plan> {
+  const [a, b, , , , stepfree, signal] = args;
+  const plan = await loadTimes(...args);
   // Yürüyüşler sokaktan ölçülür. Karolar gecikirse tahminle yetinilir; ekrandaki süre sonradan oynamaz.
   const spot = ({ id, lat, lon }: PlanStop) => ({ id, lat, lon });
   const ends = plan.options.map((o) => ({ legs: o.legs.map((leg) => ({ board: spot(leg.board), alight: spot(leg.alight) })) }));

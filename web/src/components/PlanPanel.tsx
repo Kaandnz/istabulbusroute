@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { Index } from "../api";
 import { clock, DAY_SECONDS } from "../clock";
 import { type Card, type Fare, fareOf } from "../fare";
@@ -15,7 +15,9 @@ import type { Journey, LatLon, Plan, PlanOption, PlanStop, StopInfo } from "../t
 import { SightShelf } from "./Explore";
 import { describe, type End, type FieldProps, PlaceField, popular, Trouble } from "./PlaceField";
 import { Drawer } from "./Sheet";
+import { NearLines, useMinutesTo } from "./Near";
 import { Badge, Icon, ModeToggles, Notice, Segmented, tone } from "./ui";
+import { When } from "./When";
 
 const PAGE = 8;
 
@@ -47,6 +49,7 @@ export function PlanPanel(props: {
   onChange: (from: LatLon | null, to: LatLon | null) => void;
   onSelect: (option: number) => void;
   onWatch: (option: PlanOption, journey: Journey, fare: string) => void;
+  onGo: (option: PlanOption, journey: Journey) => void;
 }) {
   useLang();
   const { index, names, from, to, plan } = props;
@@ -133,6 +136,8 @@ export function PlanPanel(props: {
           <Results
             key={ends}
             plan={plan}
+            from={from}
+            to={to}
             stops={index.stopById}
             filters={filters}
             watching={props.watching}
@@ -140,6 +145,7 @@ export function PlanPanel(props: {
             onSteps={props.onSteps}
             onSelect={props.onSelect}
             onWatch={props.onWatch}
+            onGo={props.onGo}
           />
         ) : props.failed ? (
           <Notice>{t("Yolculuk aranamadı. Bağlantını kontrol edip noktayı yeniden seç.")}</Notice>
@@ -149,6 +155,7 @@ export function PlanPanel(props: {
       ) : (
         (!phone || (!from && !to)) && (
           <div className="scroll">
+            <NearLines />
             <ul className="rows idle-rows">
               <li>
                 <a className="row" href={href({ view: "reach", at: me.get().at })}>
@@ -183,9 +190,13 @@ const Waiting = () => (
 /** Tek dokunuşla yola çıkılan yerler: kayıtlılar, son gidilenler, yoksa herkesin gittiği yerler. */
 function QuickPlaces({ index }: { index: Index }) {
   const { home, work, recent } = useSettings();
-  const chips: { name: string; icon?: "house" | "work" | "clock"; at: SavedPlace }[] = [];
-  if (home) chips.push({ name: t("Ev"), icon: "house", at: home });
-  if (work) chips.push({ name: t("İş"), icon: "work", at: work });
+  const chips: { name: string; icon?: "house" | "work" | "clock"; at: SavedPlace; took?: number | null }[] = [];
+  const [toHome, toWork] = [useMinutesTo(home), useMinutesTo(work)];
+  useClock();
+  if (home) chips.push({ name: t("Ev"), icon: "house", at: home, took: toHome });
+  if (work) chips.push({ name: t("İş"), icon: "work", at: work, took: toWork });
+  // Hafta içi sabah iş, günün geri kalanında ev öndedir.
+  if (clock.now() < 12 * 3600 && clock.service === 0) chips.reverse();
   for (const p of recent.slice(0, 3)) chips.push({ name: p.name, icon: "clock", at: p });
   for (const p of popular(index)) if (chips.length < 5 && !chips.some((c) => c.at.name.startsWith(p.name))) chips.push({ name: p.name, at: p });
   return (
@@ -194,6 +205,7 @@ function QuickPlaces({ index }: { index: Index }) {
         <button key={c.name} type="button" onClick={() => headTo({ lat: c.at.lat, lon: c.at.lon })}>
           {c.icon && <Icon name={c.icon} />}
           {c.name}
+          {c.took != null && <small>{t("{n} dk", { n: c.took })}</small>}
         </button>
       ))}
     </div>
@@ -328,6 +340,8 @@ const doorOf = (plan: Plan, j: Journey): [number, number] => {
 
 function Results(props: {
   plan: Plan;
+  from: LatLon;
+  to: LatLon;
   stops: Map<number, StopInfo>;
   filters: Filters;
   watching: boolean;
@@ -335,6 +349,7 @@ function Results(props: {
   onSteps: (on: boolean) => void;
   onSelect: (option: number) => void;
   onWatch: (option: PlanOption, journey: Journey, fare: string) => void;
+  onGo: (option: PlanOption, journey: Journey) => void;
 }) {
   const { plan, stops, onSelect } = props;
   const { arriveBy, directOnly, line } = props.filters;
@@ -393,6 +408,9 @@ function Results(props: {
       </Notice>
     );
 
+  // Grafikten seçilen geç saatli yolculuk listenin altında kalmasın.
+  const visible = shown.slice(0, limit);
+  if (current && !visible.includes(current)) visible.unshift(current);
   const nextIn = upcoming.length && arriveBy == null ? wait(leave(upcoming[0]), now) : 0;
   return (
     <div className="scroll">
@@ -408,7 +426,7 @@ function Results(props: {
         <p className="hint">{t("Sıradaki sefere {n} saatten fazla var.", { n: Math.floor(nextIn / 3600) })}</p>
       )}
       <ul className="trips">
-        {shown.slice(0, limit).map((j) => (
+        {visible.map((j) => (
           <JourneyCard
             key={keyOf(j)}
             journey={j}
@@ -421,6 +439,8 @@ function Results(props: {
             watching={props.watching && j === current}
             onSteps={props.onSteps}
             onOpen={() => setPicked(keyOf(j))}
+            onGo={() => props.onGo(plan.options[j.option], j)}
+            when={arriveBy == null && !wholeDay && !line && !directOnly ? <When plan={plan} from={props.from} to={props.to} now={now} current={current} onPick={(x) => setPicked(keyOf(x))} /> : null}
             onWatch={(fare) => {
               setPicked(keyOf(j));
               props.onWatch(plan.options[j.option], j, fare);
@@ -466,6 +486,9 @@ function JourneyCard(props: {
   onOpen: () => void;
   onSteps: (on: boolean) => void;
   onWatch: (fare: string) => void;
+  onGo: () => void;
+  /** Kaçta çıksam grafiği. */
+  when: ReactNode;
 }) {
   const { journey: j, open, now } = props;
   const [out, home] = props.door;
@@ -536,6 +559,16 @@ function JourneyCard(props: {
         </button>
       </div>
       {props.steps && <Steps journey={j} option={props.option} out={out} home={home} stops={props.stops} />}
+      {props.steps && now != null && left < 45 * 60 && (
+        <button type="button" className="go-now" onClick={props.onGo}>
+          <Icon name="locate" />
+          <span>
+            {t("Yola çıktım")}
+            <small>{t("Konumunu izler, inmeden bir durak önce haber verir")}</small>
+          </span>
+        </button>
+      )}
+      {props.when}
     </li>
   );
 }

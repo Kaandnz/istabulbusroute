@@ -28,12 +28,26 @@
   ],
   "shortcuts": [
     {
-      "name": "Nereden nereye",
-      "url": "./#/yol/-/-"
+      "name": "Eve git",
+      "short_name": "Ev",
+      "url": "./#/git/ev",
+      "icons": [
+        {
+          "src": "./icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
-      "name": "Nereye ulaşırım",
-      "url": "./#/erisim/-"
+      "name": "İşe git",
+      "short_name": "İş",
+      "url": "./#/git/is",
+      "icons": [
+        {
+          "src": "./icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ],
   "id": "./"

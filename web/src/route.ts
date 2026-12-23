@@ -30,6 +30,8 @@ function parse(hash: string): Route {
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "oyun") return { view: "game" };
   if (view === "gezi") return { view: "explore", trail: a || null };
+  // Uygulama simgesine basılı tutunca: "Eve git", "İşe git".
+  if (view === "git") return { view: "plan", from: null, to: null };
   if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
   // Telefonda uygulama doğrudan "nereye?" diye açılır.
   if (!hash && layout() !== "wide") return { view: "plan", from: null, to: null };
