@@ -68,6 +68,9 @@ class Clock {
     this.emit();
   }
 
+  /** Bugünün tarifesi, seçilen günden bağımsız. */
+  today = () => istanbulNow().service;
+
   setService(service: Service) {
     this.service = service;
     this.live = false;
@@ -81,6 +84,23 @@ class Clock {
     this.rate = 1;
     this.live = true;
     this.emit();
+  }
+
+  /** Şu anki ayarı saklar; dönen işlev saati aynı hâle getirir (canlıysa yine canlıya). */
+  remember(): () => void {
+    const { live, rate, service } = this;
+    const at = this.now();
+    return () => {
+      if (live) {
+        this.goLive();
+        return;
+      }
+      this.rebase(at);
+      this.rate = rate > 60 ? 1 : rate;
+      this.service = service;
+      this.live = false;
+      this.emit();
+    };
   }
 
   /** Açılış: son `span` saniyeyi hızla oynatıp şu ana yumuşakça oturur. */

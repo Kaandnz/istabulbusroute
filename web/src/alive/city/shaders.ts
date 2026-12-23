@@ -1,0 +1,311 @@
+/** Şehrin, denizin ve gökyüzünün gölgelendiricileri. Renkler sRGB olarak hesaplanır. */
+
+const NOISE = `
+float hash21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y);
+}`;
+
+/** Bina yerden büyür: önce kendi sırası, sonra karonun yaşı ve görüş mesafesi. */
+const GROW = `
+uniform float uGrow, uAge, uReach; uniform vec2 uCenter;
+float growth(vec2 world, float seed) {
+  float near = 1.0 - smoothstep(uReach * 0.78, uReach, distance(world, uCenter));
+  float mine = clamp(uAge * 1.5 - seed * 0.9, 0.0, 1.0);
+  float pop = 1.0 - pow(1.0 - mine, 3.0) + sin(mine * 3.1416) * 0.12;
+  return uGrow * near * pop;
+}`;
+
+export const BUILDING_VERTEX = `
+attribute vec4 aNormal; attribute vec2 aUv; attribute vec4 aTint;
+varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind; varying vec3 vWorld; varying float vRise;
+${GROW}
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vRise = growth(world.xy, aTint.a);
+  world.z *= vRise;
+  vNormal = aNormal.xyz; vKind = floor(aNormal.w * 127.0 + 0.5); vUv = aUv; vTint = aTint; vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+
+export const BUILDING_FRAGMENT = `
+varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind; varying vec3 vWorld; varying float vRise;
+uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uFog; uniform float uNight, uLit, uSnow, uReach; uniform vec2 uCenter;
+${NOISE}
+void main() {
+  if (vRise < 0.02) discard;
+  vec3 n = normalize(vNormal);
+  float seed = vTint.a;
+  vec3 base = vTint.rgb;
+  float direct = max(dot(n, uSun), 0.0);
+  vec3 glow = vec3(0.0); float bright = 0.0;
+
+  if (vKind < 0.5) {
+    // Cephe: üç metrelik gözler ve katlar
+    vec2 cell = vec2(vUv.x / 3.0, (vUv.y - 0.4) / 3.05);
+    vec2 id = floor(cell), f = fract(cell);
+    vec2 w = fwidth(cell);
+    float detail = 1.0 - smoothstep(0.28, 0.75, max(w.x, w.y));
+    float tall = 0.24 + step(0.55, fract(seed * 7.0)) * 0.08;
+    vec2 lo = vec2(0.24, tall), hi = vec2(0.76, 0.82);
+    vec2 soft = max(w, vec2(0.004));
+    vec2 pane = smoothstep(lo - soft, lo + soft, f) * (1.0 - smoothstep(hi - soft, hi + soft, f));
+    float window = pane.x * pane.y * step(0.0, id.y);
+    // Pencere çerçevesi ve kat silmesi
+    vec2 lo2 = lo - 0.055, hi2 = hi + 0.055;
+    vec2 rim = smoothstep(lo2 - soft, lo2 + soft, f) * (1.0 - smoothstep(hi2 - soft, hi2 + soft, f));
+    float frame = max(0.0, rim.x * rim.y - window);
+    float band = (1.0 - smoothstep(0.03, 0.03 + w.y * 1.5, f.y)) * step(0.5, id.y);
+    // Bazı gözlerde balkon
+    float balcony = step(0.72, hash21(vec2(id.x, floor(seed * 91.0)))) * step(0.5, id.y) * (1.0 - smoothstep(0.2, 0.2 + soft.y, f.y));
+    float shop = step(id.y, 0.5) * step(0.35, hash21(vec2(floor(id.x / 2.0), seed * 47.0)));
+    vec3 view = vec3(0.35, 0.44, 0.5) + 0.16 * hash21(id + seed);
+    vec3 glass = mix(view, uHorizon, 0.32) * (1.0 - uNight * 0.45);
+    base = mix(base, base * 0.86, band * 0.7 * detail);
+    base = mix(base, vec3(1.0), frame * 0.42 * detail * (1.0 - uNight * 0.8));
+    base = mix(base, base * 0.8, balcony * 0.75 * detail);
+    base = mix(base, mix(glass, vec3(0.62, 0.48, 0.38), shop * 0.35), window * detail);
+    base = mix(base, base * 0.93, (1.0 - detail) * 0.7);
+    // Yere yakın hafif koyuluk binayı zemine oturtur
+    base *= 0.8 + 0.2 * smoothstep(0.0, 5.0, vWorld.z);
+    float roll = hash21(id * 1.7 + floor(seed * 251.0));
+    float on = step(roll, uLit * (0.7 + 0.6 * fract(seed * 13.0)) + shop * uLit * 0.6);
+    vec3 warm = mix(vec3(1.0, 0.68, 0.33), vec3(1.0, 0.86, 0.6), hash21(id + 3.1));
+    warm = mix(warm, vec3(0.66, 0.82, 1.0), step(0.95, hash21(id + 9.7)));
+    float far = uLit * 0.3 * (1.0 - detail);
+    // Yanan pencere kendi rengini alır; üstüne binip beyazlamaz.
+    glow = warm * (0.86 + 0.3 * hash21(id + 5.5));
+    bright = window * on * detail + far;
+  } else if (vKind < 1.5) {
+    // Kiremit: eğim boyunca ince sıralar
+    float slope = dot(vWorld.xy, normalize(n.xy + 1e-4));
+    float rows = sin(slope * 7.0);
+    float d = 1.0 - smoothstep(0.35, 1.0, fwidth(slope * 7.0) / 3.1416);
+    base *= 1.0 + rows * 0.055 * d;
+    base *= 0.96 + 0.08 * hash21(floor(vWorld.xy * 0.6));
+  } else if (vKind < 2.5) {
+    base *= 0.97 + 0.06 * vnoise(vWorld.xy * 0.35);
+  }
+
+  float up = max(n.z, 0.0);
+  base = mix(base, vec3(0.95, 0.975, 1.0), uSnow * smoothstep(0.35, 0.8, n.z) * 0.92);
+  vec3 light = uAmbient * (0.76 + 0.24 * n.z) + uSunColor * direct * 0.62;
+  vec3 color = base * light;
+  color = mix(color, color * vec3(0.92, 0.94, 1.0), uNight * 0.6);
+  color = mix(color, glow, clamp(bright, 0.0, 1.0) * uNight);
+  float away = distance(vWorld.xy, uCenter) / uReach;
+  color = mix(color, uFog, smoothstep(0.42, 1.0, away) * 0.72);
+  gl_FragColor = vec4(color, 1.0);
+}`;
+
+/** Her şeyin gölgesi: aynı geometri güneşin tersine yere yatırılır. */
+export const SHADOW_VERTEX = `
+attribute vec4 aTint;
+uniform vec2 uShift;
+varying float vFade;
+${GROW}
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  float z = world.z * growth(world.xy, aTint.a);
+  vFade = 1.0 - smoothstep(uReach * 0.4, uReach * 0.75, distance(world.xy, uCenter));
+  gl_Position = projectionMatrix * viewMatrix * vec4(world.xy + uShift * z, 0.0, 1.0);
+}`;
+export const SHADOW_FRAGMENT = `
+uniform float uShadow; varying float vFade;
+void main() { if (vFade < 0.02) discard; gl_FragColor = vec4(0.10, 0.16, 0.27, uShadow * vFade); }`;
+
+/** Simge yapıların gölgesi: ölçek ve dönüş modelin kendisinden gelir. */
+export const PLAIN_SHADOW_VERTEX = `
+uniform vec2 uShift; varying float vFade;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vFade = 1.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(world.xy + uShift * max(0.0, world.z), 0.0, 1.0);
+}`;
+
+const TREE_PLACE = `
+attribute vec4 aTree; uniform float uTime, uWind;
+${GROW}
+vec4 treeWorld(out float seed) {
+  seed = fract(aTree.x * 0.137 + aTree.y * 0.071);
+  vec4 root = modelMatrix * vec4(aTree.xy, 0.0, 1.0);
+  float g = growth(root.xy, seed) * aTree.z;
+  vec3 p = position * g;
+  p.xy += p.z * 0.035 * uWind * vec2(sin(uTime * 1.3 + seed * 40.0), cos(uTime * 1.1 + seed * 31.0));
+  return vec4(root.xyz + p, 1.0);
+}`;
+export const TREE_VERTEX = `
+varying vec3 vNormal; varying vec3 vColor; varying vec3 vWorld; varying float vSeed;
+${TREE_PLACE}
+void main() {
+  float seed; vec4 world = treeWorld(seed);
+  vNormal = normal; vColor = color; vWorld = world.xyz; vSeed = seed;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+export const TREE_FRAGMENT = `
+varying vec3 vNormal; varying vec3 vColor; varying vec3 vWorld; varying float vSeed;
+uniform vec3 uSun, uSunColor, uAmbient, uFog; uniform float uNight, uSnow, uReach; uniform vec2 uCenter;
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 base = vColor * (0.9 + 0.22 * vSeed);
+  base = mix(base, base * vec3(1.12, 1.0, 0.78), step(0.72, vSeed) * 0.6);
+  base = mix(base, vec3(0.94, 0.97, 1.0), uSnow * smoothstep(0.2, 0.7, n.z) * 0.85);
+  vec3 color = base * (uAmbient * (0.72 + 0.28 * n.z) + uSunColor * max(dot(n, uSun), 0.0) * 0.6);
+  color = mix(color, color * vec3(0.45, 0.58, 0.8), uNight * 0.6);
+  color = mix(color, uFog, smoothstep(0.42, 1.0, distance(vWorld.xy, uCenter) / uReach) * 0.72);
+  gl_FragColor = vec4(color, 1.0);
+}`;
+export const TREE_SHADOW_VERTEX = `
+uniform vec2 uShift; varying float vFade;
+${TREE_PLACE}
+void main() {
+  float seed; vec4 world = treeWorld(seed);
+  vFade = 1.0 - smoothstep(uReach * 0.4, uReach * 0.75, distance(world.xy, uCenter));
+  gl_Position = projectionMatrix * viewMatrix * vec4(world.xy + uShift * world.z, 0.0, 1.0);
+}`;
+
+export const LAMP_VERTEX = `
+uniform float uSize, uReach; uniform vec2 uCenter; varying float vFade;
+void main() {
+  vec4 world = modelMatrix * vec4(position.xy, 7.0, 1.0);
+  vFade = 1.0 - smoothstep(uReach * 0.6, uReach, distance(world.xy, uCenter));
+  gl_Position = projectionMatrix * viewMatrix * world;
+  gl_PointSize = uSize;
+}`;
+export const LAMP_FRAGMENT = `
+uniform float uLamp; varying float vFade;
+void main() {
+  float d = length(gl_PointCoord - 0.5) * 2.0;
+  float a = pow(max(0.0, 1.0 - d), 2.4) * 0.5 + smoothstep(0.24, 0.08, d) * 0.8;
+  gl_FragColor = vec4(vec3(1.0, 0.76, 0.42) * a * uLamp * vFade, a * uLamp * vFade);
+}`;
+
+const FADE = `
+uniform vec2 uCenter; uniform float uNear, uFar;
+// Yakın karolar uzaklaştıkça söner, yerini kaba karolar alır.
+float fade(vec2 world) { float d = distance(world, uCenter); return uFar < 0.0 ? smoothstep(uNear * 0.62, uNear, d) : 1.0 - smoothstep(uNear * 0.62, uNear, d); }`;
+
+export const WATER_VERTEX = `
+varying vec2 vWorld;
+void main() { vec4 world = modelMatrix * vec4(position.xy, 0.0, 1.0); vWorld = world.xy; gl_Position = projectionMatrix * viewMatrix * world; }`;
+
+export const WATER_FRAGMENT = `
+varying vec2 vWorld;
+uniform vec3 uWater, uSun, uSunColor, uZenith, uHorizon, uEye; uniform float uTime, uMpp, uNight, uWind, uGlint;
+${NOISE}
+${FADE}
+// Dalga boyu ekranda sabit kalır: iki komşu oktav arasında kayarak geçilir.
+float swell(vec2 p, float t) {
+  return vnoise(p * vec2(1.0, 0.62) + vec2(t * 0.55, t * 0.21)) * 0.55
+       + vnoise(p * vec2(1.9, 1.25) - vec2(t * 0.32, t * 0.5) + 17.0) * 0.3
+       + vnoise(p * 4.3 + vec2(-t * 0.6, t * 0.44) + 41.0) * 0.13
+       + vnoise(p * 9.1 + vec2(t * 0.9, -t * 0.7) + 73.0) * 0.06;
+}
+void main() {
+  float a = fade(vWorld);
+  if (a < 0.004) discard;
+  float level = log2(max(uMpp, 0.05)) + 4.15;
+  float o = floor(level), k = fract(level);
+  float s1 = exp2(o), s2 = exp2(o + 1.0);
+  float e = 0.08;
+  vec2 p1 = vWorld / s1, p2 = vWorld / s2;
+  float t = uTime * 0.9;
+  float h = mix(swell(p1, t), swell(p2, t), k);
+  float hx = mix(swell(p1 + vec2(e, 0.0), t), swell(p2 + vec2(e, 0.0), t), k);
+  float hy = mix(swell(p1 + vec2(0.0, e), t), swell(p2 + vec2(0.0, e), t), k);
+  float rough = 0.36 + uWind * 0.4;
+  vec3 n = normalize(vec3((h - hx) / e * rough, (h - hy) / e * rough, 1.0));
+  vec3 v = normalize(uEye - vec3(vWorld, 0.0));
+  vec3 r = reflect(-v, n);
+  float fresnel = 0.035 + 0.965 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 sky = mix(uHorizon, uZenith, clamp(r.z * 1.25, 0.0, 1.0));
+  vec3 body = uWater * (0.9 + 0.22 * h);
+  // Geniş akıntı lekeleri: Boğaz tek renk değildir
+  body *= 0.955 + 0.09 * vnoise(vWorld / (s1 * 26.0) + uTime * 0.012);
+  vec3 color = mix(body, sky, clamp(fresnel * 1.5 + 0.05, 0.0, 0.85));
+  float hit = max(dot(r, uSun), 0.0);
+  color += uSunColor * (pow(hit, 340.0) * 1.1 + pow(hit, 24.0) * 0.17) * uGlint;
+  gl_FragColor = vec4(color, a);
+}`;
+
+export const SHORE_VERTEX = `
+attribute vec2 aIn; attribute vec2 aEdge;
+uniform float uWide, uNight, uTilt; uniform vec3 uEye; varying float vK, vAlong, vFacing; varying vec2 vWorld;
+void main() {
+  vec4 root = modelMatrix * vec4(position.xy, 0.0, 1.0);
+  // Gece ışık suda bakana doğru uzar; gündüz köpük kıyıya paraleldir.
+  vec2 toEye = normalize(uEye.xy - root.xy);
+  float turn = uNight * uTilt;
+  vec2 dir = normalize(mix(aIn, toEye, turn) + 1e-5);
+  vFacing = mix(1.0, smoothstep(0.02, 0.5, dot(aIn, toEye)), turn);
+  vec4 world = vec4(root.xy + dir * aEdge.x * uWide * mix(1.0, 1.9, turn), 0.0, 1.0);
+  vK = aEdge.x; vAlong = aEdge.y; vWorld = world.xy;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+export const SHORE_FRAGMENT = `
+varying float vK, vAlong, vFacing; varying vec2 vWorld;
+uniform float uTime, uMpp, uNight, uLit, uSnow; uniform vec3 uHorizon;
+${NOISE}
+${FADE}
+void main() {
+  float a = fade(vWorld);
+  float ease = 1.0 - vK;
+  // Gündüz: sığ su ve kıyıya vuran iki sıra köpük
+  float ripple = vnoise(vec2(vAlong / (uMpp * 16.0), uTime * 0.25)) * 0.12;
+  float beat = fract(uTime * 0.09);
+  float line1 = smoothstep(0.045, 0.0, abs(vK - 0.05 - ripple * 0.6));
+  float line2 = smoothstep(0.05, 0.0, abs(vK - 0.1 - beat * 0.24 - ripple)) * (1.0 - beat) * beat * 3.2;
+  float foam = (line1 * 0.75 + line2 * 0.8) * (0.45 + 0.75 * vnoise(vec2(vAlong / (uMpp * 7.0), uTime * 0.35 + vK * 6.0)));
+  vec4 day = vec4(mix(vec3(0.77, 0.92, 0.9), uHorizon, 0.18), ease * ease * 0.5);
+  day = mix(day, vec4(1.0, 1.0, 1.0, 0.95), clamp(foam, 0.0, 1.0));
+  // Gece: kıyı ışıklarının suya uzayan yansıması
+  float column = pow(vnoise(vec2(vAlong / (uMpp * 7.0), 3.0)), 3.2) * (0.15 + 1.25 * vnoise(vec2(vAlong / 420.0, 9.0)));
+  float shimmer = 0.5 + 0.5 * sin(vK * 58.0 - uTime * 2.2 + vnoise(vec2(vAlong / (uMpp * 3.0), 1.0)) * 18.0);
+  vec4 night = vec4(mix(vec3(1.0, 0.62, 0.26), vec3(1.0, 0.84, 0.6), column), column * shimmer * pow(ease, 1.6) * 1.9 * (0.3 + uLit) * vFacing);
+  vec4 color = mix(day, night, smoothstep(0.35, 0.85, uNight));
+  gl_FragColor = vec4(color.rgb, clamp(color.a, 0.0, 1.0) * a);
+}`;
+
+export const SCREEN_VERTEX = "varying vec2 vNdc; void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }";
+
+/** Ufkun üstü: renk geçişi, güneş veya ay, bulutlar, yıldızlar. */
+export const SKY_FRAGMENT = `
+varying vec2 vNdc;
+uniform float uHorizonY, uAspect, uNight, uCloud, uTime, uTurn; uniform vec2 uDisc; uniform vec3 uZenith, uHorizon, uSunColor, uFog;
+${NOISE}
+void main() {
+  float y = vNdc.y - uHorizonY;
+  if (y < -0.12) discard;
+  float up = clamp(y / 0.9, 0.0, 1.0);
+  vec3 color = mix(uHorizon, uZenith, pow(up, 0.62));
+  vec2 p = vec2(vNdc.x * uAspect, vNdc.y);
+  float d = distance(p, vec2(uDisc.x * uAspect, uDisc.y));
+  float disc = smoothstep(0.052, 0.046, d);
+  float crescent = disc * smoothstep(0.036, 0.05, distance(p, vec2(uDisc.x * uAspect + 0.03, uDisc.y + 0.016)));
+  color += uSunColor * (exp(-d * 5.5) * 0.5 + exp(-d * 1.8) * 0.16) * (1.0 - uNight * 0.75);
+  color = mix(color, vec3(1.0, 0.97, 0.88), mix(disc, crescent, uNight) * (1.0 - uCloud * 0.6));
+  vec2 sky = vec2(vNdc.x * uAspect * 1.4 + uTurn * 5.0, y * 5.5);
+  // Yıldızlar ekran oranından bağımsız, yuvarlak ve göz kırpan noktalar
+  vec2 grid = vec2(p.x + uTurn * 1.6, vNdc.y) * 26.0;
+  float pick = hash21(floor(grid));
+  float dot2 = smoothstep(0.1 + pick * 0.05, 0.0, length(fract(grid) - 0.5 + (vec2(hash21(floor(grid) + 3.0), pick) - 0.5) * 0.7));
+  float stars = step(0.86, pick) * dot2 * smoothstep(0.02, 0.22, y);
+  color += stars * uNight * (1.0 - uCloud) * (0.65 + 0.35 * sin(uTime * 2.0 + pick * 900.0));
+  float c = vnoise(vec2(sky.x * 1.3 + uTime * 0.006, sky.y * 1.9)) * 0.55 + vnoise(vec2(sky.x * 3.1 + uTime * 0.011, sky.y * 4.2) + 7.0) * 0.3 + vnoise(sky * vec2(7.0, 9.0)) * 0.15;
+  float cover = smoothstep(0.66 - uCloud * 0.36, 0.9 - uCloud * 0.28, c) * smoothstep(0.0, 0.16, y);
+  vec3 cloud = mix(mix(uHorizon, vec3(1.0), 0.5), uSunColor, 0.22) * (0.25 + 0.75 * (1.0 - uNight));
+  color = mix(color, cloud, cover * 0.8);
+  gl_FragColor = vec4(color, smoothstep(-0.12, 0.012, y));
+}`;
+
+/** Altın saat tülü: güneşin olduğu yan sıcak, karşısı mor. */
+export const GRADE_FRAGMENT = `
+varying vec2 vNdc; uniform vec3 uGrade; uniform float uAmount; uniform vec2 uToward;
+void main() {
+  float side = clamp(dot(vNdc, uToward) * 0.5 + 0.5, 0.0, 1.0);
+  vec3 color = mix(vec3(0.42, 0.32, 0.62), uGrade, 0.25 + 0.75 * side);
+  float edge = dot(vNdc, vNdc) * 0.05;
+  gl_FragColor = vec4(color, uAmount * (0.62 + 0.55 * side) + edge * uAmount);
+}`;

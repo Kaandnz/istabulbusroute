@@ -14,6 +14,7 @@ import gzip
 import json
 import shutil
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -87,6 +88,23 @@ foreach.districts->.d(
   out;
 );"""
 
+# Adı olan her mekân: AVM, hastane, okul, kafe, dükkân, park, iş merkezi, site...
+OSM_POIS_QUERY = f"""[out:json][timeout:170][bbox:{OSM_BBOX}];
+(
+  nwr["name"]["amenity"];
+  nwr["name"]["shop"];
+  nwr["name"]["tourism"];
+  nwr["name"]["leisure"];
+  nwr["name"]["office"];
+  nwr["name"]["historic"];
+  nwr["name"]["aeroway"="aerodrome"];
+  nwr["name"]["landuse"~"^(residential|commercial|retail|industrial|cemetery)$"];
+  nwr["name"]["building"~"^(office|commercial|retail|public|government|civic|hospital|school|university|mosque|hotel)$"];
+);
+out tags center qt;"""
+# Overpass aynı anda gelen sorguları geri çevirir; sırayla sorulur.
+OSM_TURN = threading.Lock()
+
 
 def _open(url: str, data: bytes | None = None, timeout: int = 60):
     req = urllib.request.Request(
@@ -136,7 +154,32 @@ def fetch_resource(source: str, name: str, resource_id: str, check_only: bool) -
     return {"source": source, "version": meta["modified"], "new": is_new, "path": str(dest)}
 
 
-def fetch_osm(source: str, query: str, check_only: bool) -> dict:
+def slim_pois(data: dict) -> dict:
+    """Yalnızca aramada işe yarayan etiketler saklanır; dosya beşte birine iner."""
+    from pois import KEEP, kind_of  # noqa: PLC0415
+
+    kept = []
+    for e in data["elements"]:
+        at = e if e["type"] == "node" else e.get("center")
+        if at and kind_of(e["tags"]):
+            tags = {k: v for k, v in e["tags"].items() if k in KEEP}
+            kept.append({"type": e["type"], "id": e["id"], "lat": at["lat"], "lon": at["lon"], "tags": tags})
+    return {"elements": kept}
+
+
+def fetch_pois(check_only: bool) -> dict:
+    """Mekânlar aramayı zenginleştirir ama şart değildir: sunucu cevap vermezse eskisi kullanılır."""
+    source = "osm-pois"
+    try:
+        return fetch_osm(source, OSM_POIS_QUERY, check_only, slim_pois)
+    except (OSError, RuntimeError, ValueError) as err:
+        versions = sorted((RAW / source).glob("*/data.json"))
+        print(f"Mekânlar indirilemedi ({err}); {'eskisi kullanılıyor' if versions else 'bu sürümde olmayacak'}.")
+        last = versions[-1] if versions else RAW / source / "yok" / "data.json"
+        return {"source": source, "version": last.parent.name, "new": False, "path": str(last)}
+
+
+def fetch_osm(source: str, query: str, check_only: bool, slim=None) -> dict:
     folder = RAW / source
     versions = sorted(folder.glob("*/data.json")) if folder.exists() else []
     today = dt.date.today()
@@ -152,18 +195,20 @@ def fetch_osm(source: str, query: str, check_only: bool) -> dict:
     dest = folder / today.isoformat() / "data.json"
     if not check_only:
         body = urllib.parse.urlencode({"data": query}).encode()
-        for attempt in range(3):
+        for attempt in range(5):
             try:
-                with _open(OVERPASS, data=body, timeout=150) as resp:
+                with OSM_TURN, _open(OVERPASS, data=body, timeout=180) as resp:
                     payload = _read(resp)
                 break
             except urllib.error.HTTPError as err:
-                if err.code not in (429, 502, 503, 504) or attempt == 2:
+                if err.code not in (429, 502, 503, 504) or attempt == 4:
                     raise
                 time.sleep(8 * (attempt + 1))
         parsed = json.loads(payload)
         if parsed.get("remark") or not parsed.get("elements"):
             raise RuntimeError(f"OSM cevabı eksik: {parsed.get('remark')}")
+        if slim:
+            payload = json.dumps(slim(parsed), ensure_ascii=False, separators=(",", ":")).encode()
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(payload)
     return {
@@ -391,7 +436,8 @@ def fetch_all(check_only: bool = False) -> list[dict]:
         ]
         jobs.append(pool.submit(fetch_osm, "osm-bus-routes", OSM_QUERY, check_only))
         jobs.append(pool.submit(fetch_osm, "osm-places", OSM_PLACES_QUERY, check_only))
-        jobs += [pool.submit(f, check_only) for f in (fetch_metro, fetch_traffic, fetch_ridership)]
+        others = (fetch_pois, fetch_metro, fetch_traffic, fetch_ridership)
+        jobs += [pool.submit(f, check_only) for f in others]
         return [job.result() for job in jobs]
 
 

@@ -14,6 +14,10 @@ export interface Settings {
   home: SavedPlace | null;
   work: SavedPlace | null;
   favorites: FavoriteKey[];
+  /** Son gidilen yerler, yeniden eskiye. */
+  recent: SavedPlace[];
+  /** Her hattın her yönünde kullanıcının bindiği durak. */
+  mine: Record<string, number>;
   prefer: Prefer;
   stepfree: boolean;
   card: Card;
@@ -24,6 +28,8 @@ const DEFAULTS: Settings = {
   home: null,
   work: null,
   favorites: [],
+  recent: [],
+  mine: {},
   prefer: "fast",
   stepfree: false,
   card: "full",
@@ -46,6 +52,9 @@ export const settings = {
     current = { ...current, ...change };
     localStorage.setItem(KEY, JSON.stringify(current));
     listeners.forEach((f) => f());
+  },
+  visit(place: SavedPlace) {
+    settings.set({ recent: [place, ...current.recent.filter((p) => p.name !== place.name)].slice(0, 5) });
   },
   toggleFavorite(key: FavoriteKey) {
     const { favorites } = current;

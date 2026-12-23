@@ -22,6 +22,10 @@ export function setLang(next: Lang) {
   document.documentElement.lang = next;
   listeners.forEach((f) => f());
 }
+export function onLang(f: () => void) {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+}
 export const useLang = () =>
   useSyncExternalStore(
     (f) => {
@@ -33,7 +37,8 @@ export const useLang = () =>
 
 /** `t("{n} durak", { n: 5 })` */
 export function t(text: string, values?: Record<string, string | number>): string {
-  const found = lang === "en" ? (EN[text] ?? text) : text;
+  let found = lang === "en" ? (EN[text] ?? text) : text;
+  if (lang === "en" && Number(values?.n) === 1) found = found.replace(/(\{n\}(?: more)? \w+?)s\b/, "$1"); // "1 line"
   return values ? found.replace(/\{(\w+)\}/g, (all, k) => String(values[k] ?? all)) : found;
 }
 

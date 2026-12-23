@@ -15,6 +15,7 @@ import type {
   StopDetail,
   StopInfo,
 } from "./types";
+import { landmarkPlaces } from "./alive/places";
 import { registerLines } from "./lines";
 import type { Prefer } from "./settings";
 
@@ -75,6 +76,7 @@ export async function loadIndex(): Promise<Index> {
     lat,
     lon,
   }));
+  places.push(...landmarkPlaces());
   return {
     lines,
     stops,
@@ -83,6 +85,15 @@ export async function loadIndex(): Promise<Index> {
     placeById: new Map(places.map((p) => [p.id, p])),
   };
 }
+
+type RawVenue = [id: string, name: string, kind: string, area: string, lat: number, lon: number];
+const venue = ([id, name, kind, district, lat, lon]: RawVenue): Place => ({ id: `mekan:${id}`, name, kind, district, lat, lon });
+
+export const searchVenues = async (text: string, near: LatLon | null, signal?: AbortSignal) =>
+  (await get<RawVenue[]>(`/api/search?q=${encodeURIComponent(text.slice(0, 80))}${near ? `&lat=${near.lat}&lon=${near.lon}` : ""}&limit=10`, signal)).map(venue);
+
+export const getVenue = async (id: string, signal?: AbortSignal) =>
+  venue(await get<RawVenue>(`/api/pois/${encodeURIComponent(id.replace("mekan:", ""))}`, signal));
 
 export const loadMeta = () => get<Meta>("/api/meta");
 

@@ -62,6 +62,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(request.url);
   if (url.hostname === "tiles.openfreemap.org") e.respondWith(saved(TILES, request));
   else if (url.origin !== location.origin) return;
+  // Her harfte değişen arama cevapları saklanırsa kayıtlı hat ve durakları iter.
+  else if (url.pathname === "/api/search") return;
   else if (url.pathname.startsWith("/api/")) e.respondWith(fresh(DATA, request));
   else if (url.pathname.startsWith("/assets/")) e.respondWith(saved(SHELL, request));
   else e.respondWith(fresh(SHELL, request));

@@ -4,10 +4,12 @@ import { distance, hhmm, minutes, money, nextAt, serviceName, useClock, wait } f
 import { lower, t, t as translate, useLang } from "../i18n";
 import { groupOfLine, lineOf } from "../lines";
 import { useLive } from "../live";
+import { useMe } from "../me";
 import { go, href } from "../route";
-import type { Group, LineDetail, LineNotice, Pattern, Service, Trip } from "../types";
+import { settings, useSettings } from "../settings";
+import type { Group, LatLon, LineDetail, LineNotice, Pattern, Service, Trip } from "../types";
 import { CrowdChart, SaveBar } from "./extras";
-import { Alert, LineSign, Notice, Segmented, tone } from "./ui";
+import { Alert, Icon, LineSign, Notice, Segmented, tone } from "./ui";
 
 const STOP_WORD: Record<Group, string> = {
   bus: "{n} durak",
@@ -30,7 +32,13 @@ export function mainPattern(line: LineDetail, direction: "G" | "D" | null, day: 
 
 const signText = (p: Pattern) => (p.ring && !/ring$/i.test(p.to) ? `${p.to} ring` : p.to);
 
-export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: LineNotice | undefined }) {
+export function LinePanel(props: {
+  line: LineDetail;
+  pattern: Pattern;
+  notice: LineNotice | undefined;
+  /** O an yolda araç varsa haritada binilir. */
+  onRide: (() => void) | null;
+}) {
   const { line, pattern, notice } = props;
   useLang();
   const { service } = useClock();
@@ -61,6 +69,15 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
       <div className="line-head">
         <LineSign id={line.id} to={signText(pattern)} />
         {notice && <Alert>{notice.text}</Alert>}
+        <NextUp key={pattern.id} line={line.id} pattern={pattern} />
+        <SaveBar id={`line:${line.id}`}>
+          {props.onRide && (
+            <button type="button" className="ride" onClick={props.onRide}>
+              <Icon name="ride" />
+              {t(group === "ferry" ? "Vapura bin" : group === "rail" ? "Trene bin" : "Araca bin")}
+            </button>
+          )}
+        </SaveBar>
         {directions.length > 1 && (
           <div className="directions" role="group" aria-label={t("Yön")}>
             {directions.map((p) => (
@@ -70,8 +87,7 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
                 aria-pressed={p.direction === pattern.direction}
                 onClick={() => show(p)}
               >
-                <small>{t(!iett ? "Yön" : p.direction === "G" ? "Gidiş" : "Dönüş")}</small>
-                {signText(p)}
+                {t("{place} yönü", { place: signText(p) })}
               </button>
             ))}
           </div>
@@ -108,15 +124,14 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
         </p>
         {info.source === "ibb-2024" && <p className="source">{t("{operator}, 2024 tarifesi. Değişmiş olabilir.", { operator: info.operator })}</p>}
         {info.note && <p className="source">{t(info.note)}</p>}
-        <SaveBar id={`line:${line.id}`} />
         <Segmented
           label={t("Görünüm")}
           value={tab}
           onChange={setTab}
           options={[
             { value: "stops", label: t(group === "rail" ? "İstasyonlar" : group === "ferry" ? "İskeleler" : "Duraklar") },
-            { value: "times", label: t("Kalkışlar") },
-            { value: "crowd", label: t("Doluluk") },
+            { value: "times", label: t("Saatler") },
+            { value: "crowd", label: t("Kalabalık mı?") },
           ]}
         />
       </div>
@@ -128,6 +143,66 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
         <div className="scroll">
           <CrowdChart line={line.id} />
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Bir saatten yakınsa "3 dk", değilse saat. */
+const soon = (at: number, now: number) => (at - now < 60 ? t("şimdi") : at - now < 3600 ? t("{n} dk", { n: minutes(at - now) }) : hhmm(at));
+
+const meters = (a: LatLon, b: LatLon) => Math.hypot((a.lat - b.lat) * 111000, (a.lon - b.lon) * 84000);
+
+/** Sayfanın ilk cevabı: benim durağımdan sıradaki araç kaçta? Durak seçimi yön başına hatırlanır. */
+function NextUp({ line, pattern }: { line: string; pattern: Pattern }) {
+  useLang();
+  const { service } = useClock();
+  const { mine } = useSettings();
+  const { at } = useMe();
+  const now = clock.now();
+  const key = `${line}/${pattern.direction}`;
+  // Son durakta inilir; binilecek duraklar ondan öncekiler.
+  const stops = pattern.stops.slice(0, -1);
+  const saved = stops.findIndex((s) => s.id === mine[key]);
+  const near = at ? stops.reduce((best, s, i) => (meters(s, at) < meters(stops[best], at) ? i : best), 0) : 0;
+  const close = !!at && meters(stops[near], at) < 2500;
+  const index = saved >= 0 ? saved : close ? near : 0;
+  const stop = stops[index];
+  const times = pattern.trips[service]
+    .map(([start, duration]) => wait(start + duration * stop.frac, now))
+    .filter((w) => w < Infinity)
+    .sort((a, b) => a - b)
+    .slice(0, 3)
+    .map((w) => now + w);
+  const loose = pattern.bands[service].length > 0 || stop.approx ? "~" : "";
+  return (
+    <div className="next-up">
+      <label>
+        <Icon name="pin" />
+        <small>{t(saved >= 0 ? "Benim durağım" : close ? "Sana en yakın durak" : "Kalkış durağı")}</small>
+        <select value={index} onChange={(e) => settings.set({ mine: { ...mine, [key]: stops[Number(e.target.value)].id } })}>
+          {stops.map((s, i) => (
+            <option key={`${s.id}-${i}`} value={i}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {times.length ? (
+        <p>
+          <b>
+            {loose}
+            {soon(times[0], now)}
+          </b>
+          <span>
+            {times[0] - now < 3600 && <time>{hhmm(times[0])}</time>}
+            {times.length > 1 && <small>{t("sonra {times}", { times: times.slice(1).map(hhmm).join(", ") })}</small>}
+          </span>
+        </p>
+      ) : (
+        <p>
+          <small>{t("Bugün bu saatten sonra sefer yok")}</small>
+        </p>
       )}
     </div>
   );
@@ -156,7 +231,7 @@ function StopList({ pattern, closed }: { pattern: Pattern; closed: boolean }) {
             <li key={`${s.id}-${i}`} data-end={i === 0 || last || undefined} data-approx={s.approx || undefined}>
               <a href={href({ view: "stop", id: s.id })}>
                 <span className="row-main">{s.name}</span>
-                <time>{next == null ? "" : hhmm(next)}</time>
+                <time title={next == null ? undefined : hhmm(next)}>{next == null ? "" : soon(next, now)}</time>
               </a>
             </li>
           );

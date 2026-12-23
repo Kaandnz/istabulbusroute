@@ -1,3 +1,5 @@
+import { LANDMARK_KIND } from "./alive/places";
+import { EN } from "./en";
 import { useSyncExternalStore } from "react";
 import { clock, DAY_SECONDS } from "./clock";
 import { getLang, locale, t } from "./i18n";
@@ -14,6 +16,17 @@ export const hhmm = (seconds: number) => {
   const m = Math.floor(seconds / 60);
   return `${two(Math.floor(m / 60) % 24)}:${two(m % 60)}`;
 };
+
+const UNIT = ["", "de", "de", "te", "te", "te", "da", "de", "de", "da"];
+const TEN: Record<number, string> = { 0: "da", 10: "da", 20: "de", 30: "da", 40: "ta", 50: "de" };
+/** "15:23'te", "16:02'de", "18:40'ta": ek, saatin okunuşuna uyar. */
+export function atTime(seconds: number): string {
+  const text = hhmm(seconds);
+  if (getLang() === "en") return text;
+  const [h, m] = text.split(":").map(Number);
+  const n = m || h;
+  return `${text}'${UNIT[n % 10] || TEN[n]}`;
+}
 
 export const minutes = (seconds: number) => Math.max(1, Math.round(seconds / 60));
 
@@ -82,7 +95,11 @@ export interface SearchNames {
 
 export const searchNames = (index: { stops: StopInfo[]; places: Place[] }): SearchNames => ({
   stops: index.stops.map((s) => fold(s.name)),
-  places: index.places.map((p) => ({ name: fold(p.name), district: fold(p.district) })),
+  // Simge yapılar İngilizce adıyla da bulunur: "Blue Mosque".
+  places: index.places.map((p) => ({
+    name: fold(p.kind === LANDMARK_KIND ? `${p.name} ${EN[p.name] ?? ""}` : p.name),
+    district: fold(p.district),
+  })),
 });
 
 /** "Caferağa Mah." ile "caferaga" aynı aramadır. */
@@ -93,7 +110,7 @@ const areaQuery = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-const KIND_ORDER = ["ilçe", "semt", "mahalle", "köy"];
+const KIND_ORDER = ["ilçe", "simge yapı", "semt", "mahalle", "köy"];
 
 /** İlçe, mahalle ve semtler. "moda kadıköy" gibi ilçeyle birlikte yazımı da anlar. */
 export function searchAreas(places: Place[], names: SearchNames, text: string, limit = 6): Place[] {
@@ -122,8 +139,10 @@ export function searchAreas(places: Place[], names: SearchNames, text: string, l
     .map((x) => x.place);
 }
 
-export const placeTitle = (p: Place) => (p.kind === "ilçe" ? p.name : `${p.name}, ${p.district}`);
-export const placeKind = (p: Place) => (p.kind === "ilçe" ? t("ilçe") : `${p.district}, ${t(p.kind)}`);
+export const placeTitle = (p: Place) =>
+  p.kind === "ilçe" || p.id.startsWith("mekan:") ? p.name : p.kind === LANDMARK_KIND ? t(p.name) : `${p.name}, ${p.district}`;
+export const placeKind = (p: Place) =>
+  p.kind === "ilçe" ? t("ilçe") : p.id.startsWith("mekan:") ? `${t(p.kind)}, ${p.district}` : `${p.district}, ${t(p.kind)}`;
 
 type Kind = StopInfo["kind"];
 const KIND_NAMES: Record<Kind, string> = { bus: "durak", rail: "istasyon", ferry: "iskele", minibus: "minibüs durağı" };
@@ -135,6 +154,47 @@ export function atStop(name: string, kind: Kind, suffix: "to" | "at"): [name: st
   if (kind === "ferry") return [name, /iskelesi$/i.test(name) ? (suffix === "to" ? "'ne" : "'nde") : suffix === "to" ? "'ye" : "'de"];
   if (kind === "rail") return [name, suffix === "to" ? " istasyonuna" : " istasyonunda"];
   return [name, suffix === "to" ? " durağına" : " durağında"];
+}
+
+const WEIGHT: Record<string, number> = { "ilçe": 9, "simge yapı": 8, "semt": 7, "rail": 6.5, "ferry": 6, "mahalle": 5, "bus": 3, "minibus": 1, "köy": -14 };
+
+/** Yolculuk aramasının tek listesi: aynı adlı yakın yerler bir kez görünür, büyük yer önce gelir. */
+export function searchPlaces(index: { stops: StopInfo[]; places: Place[] }, names: SearchNames, text: string, limit = 7, venues: Place[] = []): (Place | StopGroup)[] {
+  const q = fold(text);
+  const all = [...searchAreas(index.places, names, text, 10), ...searchStopGroups(index.stops, names, text, 16)]
+    .map((x) => ({ x, rank: (score(fold(x.name), q) || 2) * 10 + WEIGHT[x.kind] }))
+    .sort((a, b) => b.rank - a.rank);
+  // Aynı adın uzaktaki eşi (Şile'deki Kadıköy) asıl yerin çevresindeki istasyon ve iskelelerden sonra gelir.
+  const taken = new Set<string>();
+  for (const one of all) {
+    const name = fold(one.x.name);
+    if (taken.has(name)) one.rank -= 14;
+    taken.add(name);
+  }
+  all.sort((a, b) => b.rank - a.rank);
+  // Adın ortasında geçen harfler ("tak" → Ataköy) yalnızca daha iyisi yoksa gösterilir.
+  const good = all.filter((x) => x.rank >= 20);
+  const kept: (Place | StopGroup)[] = [];
+  const add = (list: (Place | StopGroup)[], within: number) => {
+    for (const x of list) {
+      const twin = kept.some((k) => fold(k.name) === fold(x.name) && Math.hypot((k.lat - x.lat) * 111, (k.lon - x.lon) * 84) < within);
+      if (!twin) kept.push(x);
+    }
+  };
+  const own = (good.length >= 3 || venues.length ? good : all).map((one) => one.x);
+  if (!venues.length) {
+    add(own, 0.9);
+    return kept.slice(0, limit);
+  }
+  // "cevahir" yazan AVM'yi arıyordur, "Cevahir Caddesi" durağını değil: semt ve istasyonlar, sonra
+  // mekânlar, en sonda otobüs durakları. Çok hatlı bir durağın tam adı yazıldıysa o da üstte kalır.
+  const minor = (x: Place | StopGroup) =>
+    "lineCount" in x && (x.kind === "bus" || x.kind === "minibus") && !(fold(x.name) === q && x.lineCount >= 10);
+  add(own.filter((x) => !minor(x)), 0.9);
+  kept.length = Math.min(kept.length, limit);
+  add(venues, 0.4);
+  add(own.filter(minor).slice(0, 3), 0.9);
+  return kept;
 }
 
 /** Aynı addaki yakın durakları (yolun iki yakası) tek yer sayar. */

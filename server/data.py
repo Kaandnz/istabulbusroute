@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from functools import cached_property
 from pathlib import Path
 
 from .journeys import ALL_GROUPS, WALK_DETOUR, Planner
+from .search import fold, search
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "data" / "build"
@@ -195,6 +197,27 @@ class Dataset:
                 for sid, dist in sorted(near.items(), key=lambda x: x[1])
             ],
         }
+
+    def search(self, text: str, near: tuple[float, float] | None, limit: int) -> list[list]:
+        # Mekânlardan önce kurulmuş sürümde tablo yoktur.
+        if not self.meta.get("pois"):
+            return []
+        return search(self.db, text, near, limit, self.place_points)
+
+    @cached_property
+    def place_points(self) -> dict[str, tuple[float, float]]:
+        """Semt adı -> merkezi. Aynı ad birkaç yerdeyse büyük olan: ilçe, semt, mahalle."""
+        order = "CASE kind WHEN 'ilçe' THEN 2 WHEN 'semt' THEN 1 ELSE 0 END"
+        rows = self.db.execute(f"SELECT name, lat, lon FROM places ORDER BY {order}")
+        return {fold(name): (lat, lon) for name, lat, lon in rows}
+
+    def poi(self, poi_id: str) -> list | None:
+        if not self.meta.get("pois"):
+            return None
+        row = self.db.execute(
+            "SELECT id, name, kind, area, lat, lon FROM pois WHERE id=?", (poi_id,)
+        ).fetchone()
+        return list(row) if row else None
 
     def plan(
         self,

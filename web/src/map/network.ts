@@ -228,6 +228,39 @@ export function headingAt(net: Network, pattern: number, segment: number): numbe
   return heading(lonlat[a * 2], lonlat[a * 2 + 1], lonlat[b * 2], lonlat[b * 2 + 1]);
 }
 
+export interface OnPath {
+  lon: number;
+  lat: number;
+  /** Üstünde olduğu parçanın ilk noktası. */
+  segment: number;
+}
+
+/** Yol üstünde `meters` geriye gider; hat başında yol biterse ilk parçanın doğrultusunda uzatır. */
+export function stepBack(net: Network, pattern: number, from: OnPath, meters: number): OnPath {
+  const { lonlat } = net;
+  const first = net.offsets[pattern];
+  let { lon, lat, segment } = from;
+  let left = meters;
+  while (left > 0) {
+    const [a, b] = [lonlat[segment * 2], lonlat[segment * 2 + 1]];
+    const length = Math.hypot((lon - a) * 84010, (lat - b) * 111050);
+    if (length >= left) {
+      const r = left / length;
+      return { lon: lon + (a - lon) * r, lat: lat + (b - lat) * r, segment };
+    }
+    left -= length;
+    [lon, lat] = [a, b];
+    if (segment === first) break;
+    segment--;
+  }
+  if (left > 0) {
+    const angle = (headingAt(net, pattern, first) * Math.PI) / 180;
+    lon -= (Math.cos(angle) * left) / 84010;
+    lat -= (Math.sin(angle) * left) / 111050;
+  }
+  return { lon, lat, segment };
+}
+
 /** Güzergâh başına bir hafta içi günündeki sefer sayısı. */
 export function weekdayTrips(net: Network): Uint32Array {
   const counts = new Uint32Array(net.lineOf.length);

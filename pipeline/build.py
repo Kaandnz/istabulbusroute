@@ -33,6 +33,7 @@ import fetch
 from clean import Line, Pattern, Stop, load_patterns, load_stops
 from geometry import pack_shape
 from places import Place, load_places
+from pois import Poi, fold, load_pois
 from rail import load_rail
 from ridership import load_ridership
 from roads import RoadNetwork, norm_ref, to_xy
@@ -68,6 +69,11 @@ CREATE TABLE pattern_stops (
     PRIMARY KEY (pattern_id, seq)
 ) WITHOUT ROWID;
 CREATE TABLE places (id TEXT PRIMARY KEY, name TEXT, kind TEXT, district TEXT, lat REAL, lon REAL);
+CREATE TABLE pois (
+    rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, name TEXT, kind TEXT, area TEXT, lat REAL, lon REAL,
+    weight INTEGER, folded TEXT, folded_kind TEXT
+);
+CREATE VIRTUAL TABLE pois_text USING fts5(name, extra, content='', detail='none', prefix='3 4');
 CREATE TABLE trips (pattern_id INTEGER, service INTEGER, start INTEGER, duration INTEGER);
 """
 INDEXES = """
@@ -213,6 +219,7 @@ def write_database(
     patterns: list[Pattern],
     shapes: list[dict],
     places: list[Place],
+    pois: list[Poi],
     ridership: dict[str, dict[int, list[int]]],
     meta: dict,
 ) -> None:
@@ -267,6 +274,17 @@ def write_database(
     db.executemany(
         "INSERT INTO places VALUES (?,?,?,?,?,?)",
         [(p.id, p.name, p.kind, p.district, p.lat, p.lon) for p in places],
+    )
+    db.executemany(
+        "INSERT INTO pois VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            (i, p.id, p.name, p.kind, p.area, p.lat, p.lon, p.weight, fold(p.name), fold(p.kind))
+            for i, p in enumerate(pois, 1)
+        ],
+    )
+    db.executemany(
+        "INSERT INTO pois_text (rowid, name, extra) VALUES (?,?,?)",
+        [(i, fold(p.name), p.extra) for i, p in enumerate(pois, 1)],
     )
     db.executescript(INDEXES)
     db.executemany(
@@ -370,6 +388,8 @@ def build(sources: list[dict]) -> tuple[str, dict]:
 
     served = used_stops(_stops, patterns)
     places = load_places(paths["osm-places"], served)
+    pois = load_pois(paths["osm-pois"], served, places) if paths["osm-pois"].exists() else []
+    log(f"{len(places)} mahalle ve semt, {len(pois)} mekân")
     calendar = paths["iett-calendar"].read_text("utf-8-sig").splitlines()[1].split(";")
     modes = defaultdict(int)
     for x in lines.values():
@@ -384,6 +404,7 @@ def build(sources: list[dict]) -> tuple[str, dict]:
         "modes": modes,
         "stops": len(served),
         "places": len(places),
+        "pois": len(pois),
         "patterns": len(patterns),
         "trips": sum(len(p.trips) for p in patterns),
         "zero_duration_trips": report["zero_duration"],
@@ -395,7 +416,7 @@ def build(sources: list[dict]) -> tuple[str, dict]:
     version = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = BUILD / version
     folder.mkdir(parents=True)
-    write_database(folder, lines, _stops, patterns, shapes, places, ridership, meta)
+    write_database(folder, lines, _stops, patterns, shapes, places, pois, ridership, meta)
     write_network(folder, patterns, shapes)
     log(f"yazıldı: {folder.relative_to(fetch.ROOT)}")
     return version, meta

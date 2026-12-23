@@ -1,13 +1,21 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
+import { LANDMARK_KIND } from "../alive/places";
 import type { Index } from "../api";
 import { fold, kindRank, number, placeKind, score, searchAreas, type SearchNames, towardsText } from "../format";
-import { getLang, locale, setLang, t, tx, useLang } from "../i18n";
+import { locale, t, tx, useLang } from "../i18n";
+import { useLayout } from "../layout";
 import { GROUP_OF, GROUPS, groupName, labelOf, modeName } from "../lines";
 import { useLive } from "../live";
+import { useMe } from "../me";
 import { useModes } from "../modes";
 import { href } from "../route";
 import { useSettings } from "../settings";
 import type { Group, LineInfo, LineNotice, Meta } from "../types";
+import { howFar, isVenue, loadVenue, seenVenue, useVenues, venueIcon } from "../venues";
+import { SightShelf } from "./Explore";
+import { SearchScreen } from "./Search";
+import { SkyHead } from "./SkyHead";
 import { Alert, Badge, Icon, Notice, StopMark } from "./ui";
 
 const FIRST_LINES: Record<Group, number> = { bus: 6, metrobus: 0, rail: 0, ferry: 5, minibus: 4 };
@@ -25,8 +33,13 @@ export function HomePanel(props: {
   const { index, names, meta } = props;
   const lang = useLang();
   const active = useModes();
+  const phone = useLayout() !== "wide";
   const [text, setText] = useState("");
+  /** Telefonda arama ayrı ekranda. */
+  const [open, setOpen] = useState(false);
   const query = useDeferredValue(fold(text));
+  const { at: here } = useMe();
+  const { list: venues, busy } = useVenues(text, here);
 
   const found = useMemo(() => {
     if (!query) return null;
@@ -99,47 +112,107 @@ export function HomePanel(props: {
     </section>
   );
 
+  const venueList = venues.length > 0 && (
+    <section>
+      <h2>{t("Mekânlar")}</h2>
+      <ul className="rows">
+        {venues.map((p) => (
+          <li key={p.id}>
+            <a className="row" href={href({ view: "place", id: p.id })}>
+              <span className="area-mark">
+                <Icon name={venueIcon(p.kind)} />
+              </span>
+              <span className="row-main">
+                {p.name}
+                <small>{placeKind(p)}</small>
+              </span>
+              <span className="row-side">{howFar(p, here)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+
+  const results = (
+    <>
+      {found && found.areas.length > 0 && (
+        <section>
+          <h2>{t("Mahalle ve ilçeler")}</h2>
+          <ul className="rows">
+            {found.areas.map((p) => (
+              <li key={p.id}>
+                <a className="row" href={href({ view: "place", id: p.id })}>
+                  <span className="area-mark">
+                    <Icon name="pin" />
+                  </span>
+                  <span className="row-main">{p.kind === LANDMARK_KIND ? t(p.name) : p.name}</span>
+                  <span className="row-side">{placeKind(p)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {stopsFirst ? stopList : lineList}
+      {stopsFirst ? venueList : stopList}
+      {stopsFirst ? lineList : venueList}
+      {found && !busy && !found.lines.length && !found.stops.length && !found.areas.length && !venues.length && (
+        <Notice>{t("“{text}” bulunamadı. Yakınındaki bir durağın veya mahallenin adını dene.", { text: text.trim() })}</Notice>
+      )}
+    </>
+  );
   return (
     <>
-      <div className="search">
-        <Icon name="search" />
-        <input
-          type="search"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={t("Mahalle, durak, iskele veya hat")}
-          aria-label={t("Mahalle, ilçe, durak, istasyon, iskele veya hat ara")}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </div>
+      {!phone && <SkyHead title="İstanbul" />}
+      {phone ? (
+        <button
+          type="button"
+          className="search-tap"
+          data-peek
+          onClick={() => {
+            setText("");
+            flushSync(() => setOpen(true));
+          }}
+        >
+          <Icon name="search" />
+          {t("Hat, durak veya yer ara")}
+        </button>
+      ) : (
+        <div className="search">
+          <Icon name="search" />
+          <input
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={t("Hat, durak veya yer ara")}
+            aria-label={t("Hat, durak, mahalle veya mekân ara")}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+      )}
+      {open && (
+        <SearchScreen
+          placeholder={t("Hat, durak veya yer ara")}
+          text={text}
+          onText={setText}
+          onClose={() => {
+            setOpen(false);
+            setText("");
+          }}
+        >
+          <div className="search-found" onClick={(e) => (e.target as Element).closest("a") && setOpen(false)}>
+            {found ? results : <p className="hint">{t("Hat numarası, durak veya mahalle adı yaz: 500T, Zincirlikuyu, Moda.")}</p>}
+          </div>
+        </SearchScreen>
+      )}
       <div className="scroll">
-        {found && found.areas.length > 0 && (
-          <section>
-            <h2>{t("Mahalle ve ilçeler")}</h2>
-            <ul className="rows">
-              {found.areas.map((p) => (
-                <li key={p.id}>
-                  <a className="row" href={href({ view: "place", id: p.id })}>
-                    <span className="area-mark">
-                      <Icon name="pin" />
-                    </span>
-                    <span className="row-main">{p.name}</span>
-                    <span className="row-side">{placeKind(p)}</span>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {stopsFirst ? stopList : lineList}
-        {stopsFirst ? lineList : stopList}
-        {found && !found.lines.length && !found.stops.length && !found.areas.length && (
-          <Notice>{t("“{text}” için mahalle, durak veya hat bulunamadı.", { text: text.trim() })}</Notice>
-        )}
-        {!found && (
+        {!phone && results}
+        {(phone || !found) && (
           <>
             <Favorites index={index} />
+            {!phone && <SightShelf />}
             {props.notices.map((n) => (
               <a key={n.line} className="brief" href={href({ view: "line", id: n.line, pattern: null })}>
                 <Alert>
@@ -168,7 +241,7 @@ export function HomePanel(props: {
           </>
         )}
       </div>
-      {meta && <DataNote meta={meta} />}
+      {meta && !phone && <DataNote meta={meta} />}
     </>
   );
 }
@@ -176,6 +249,14 @@ export function HomePanel(props: {
 /** Yıldızlanan hat, durak ve mahalleler. */
 function Favorites({ index }: { index: Index }) {
   const { favorites } = useSettings();
+  // Mekânlar dizinde yok; yıldızlananlar tek tek sorulur.
+  const [, arrived] = useState(0);
+  useEffect(() => {
+    for (const key of favorites) {
+      const id = key.slice(key.indexOf(":") + 1);
+      if (isVenue(id) && !seenVenue(id)) loadVenue(id).then(() => arrived((n) => n + 1), () => {});
+    }
+  }, [favorites]);
   const rows = favorites.flatMap((key) => {
     const [kind, ...rest] = key.split(":");
     const id = rest.join(":");
@@ -189,7 +270,7 @@ function Favorites({ index }: { index: Index }) {
       const stop = index.stopById.get(Number(id));
       return stop ? [{ key, to: href({ view: "stop", id: stop.id }), mark: <StopMark kind={stop.kind} />, name: stop.name }] : [];
     }
-    const place = index.placeById.get(id);
+    const place = isVenue(id) ? seenVenue(id) : index.placeById.get(id);
     return place
       ? [{ key, to: href({ view: "place", id }), mark: <span className="area-mark"><Icon name="pin" /></span>, name: place.name }]
       : [];
@@ -255,7 +336,7 @@ const dateText = {
   format: (d: Date) => d.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" }),
 };
 
-function DataNote({ meta }: { meta: Meta }) {
+export function DataNote({ meta }: { meta: Meta }) {
   useLang();
   const { traffic } = useLive();
   const to = day(meta.timetable_to);
@@ -264,12 +345,7 @@ function DataNote({ meta }: { meta: Meta }) {
   const changed = c && c.added.length + c.removed.length + c.rerouted.length > 0;
   return (
     <footer className="data-note">
-      <p className="note-row">
-        {traffic && <span>{t("Trafik şu an {n}/100", { n: traffic.value })}</span>}
-        <button type="button" onClick={() => setLang(getLang() === "tr" ? "en" : "tr")}>
-          {getLang() === "tr" ? "English" : "Türkçe"}
-        </button>
-      </p>
+      {traffic && <p>{t(traffic.value < 25 ? "Trafik: rahat" : traffic.value < 60 ? "Trafik: orta" : "Trafik: yoğun")}</p>}
       <details>
         <summary>
           {expired
@@ -292,6 +368,7 @@ function DataNote({ meta }: { meta: Meta }) {
             {t("İBB'nin 2024 tarifesi; daha yenisi yayımlanmadı.")}
           </li>
           <li>{t("Yeni dosya yayımlanınca kendiliğinden güncellenir.")}</li>
+          <li>{t("Hava Open-Meteo'dan. Martı, yunus, uçak ve durakta bekleyenler süstür.")}</li>
         </ul>
       </details>
       {changed && (

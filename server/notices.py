@@ -1,4 +1,4 @@
-"""İBB'nin anlık servisleri: metro duyuruları, asansör arızaları ve trafik indeksi."""
+"""Anlık servisler: İBB'den metro duyuruları, asansör arızaları, trafik indeksi; Open-Meteo'dan hava."""
 
 from __future__ import annotations
 
@@ -12,6 +12,10 @@ from collections.abc import Callable
 
 METRO = "https://api.ibb.gov.tr/MetroIstanbul/api/MetroMobile/V2"
 TRAFFIC = "https://api.ibb.gov.tr/tkmservices/api/TrafficData/v1/TrafficIndexHistory/1/5M"
+WEATHER = (
+    "https://api.open-meteo.com/v1/forecast?latitude=41.03&longitude=28.98"
+    "&hourly=temperature_2m,weather_code,wind_speed_10m&timezone=Europe%2FIstanbul&forecast_days=1"
+)
 API_OFFSET = 20_000_000  # pipeline/rail.py ile aynı: istasyon numarası -> durak numarası
 RETRY = 60
 
@@ -78,6 +82,14 @@ def _traffic_index() -> dict | None:
     return {"value": int(latest["TrafficIndex"]), "at": latest["TrafficIndexDate"]}
 
 
+def _weather() -> dict:
+    """Bugünün 24 saati: sıcaklık, hava kodu (WMO) ve rüzgâr (km/sa)."""
+    hourly = _json(WEATHER)["hourly"]
+    fields = {"temp": "temperature_2m", "code": "weather_code", "wind": "wind_speed_10m"}
+    return {name: hourly[key][:24] for name, key in fields.items()}
+
+
 notices = Cached(_notices, 600, [])
 lift_faults = Cached(_lift_faults, 600, {})
 traffic_index = Cached(_traffic_index, 300, None)
+weather = Cached(_weather, 1800, None)

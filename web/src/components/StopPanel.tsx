@@ -4,6 +4,7 @@ import { fold, hhmm, minutes, serviceName, towardsText, useClock, wait } from ".
 import { t, useLang } from "../i18n";
 import { labelOf, lineOf } from "../lines";
 import { useLive } from "../live";
+import { headTo } from "../me";
 import { go, href } from "../route";
 import type { StopDetail, StopInfo } from "../types";
 import { SaveBar } from "./extras";
@@ -32,6 +33,7 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
   const now = clock.now();
   const [line, setLine] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE);
+  const [more, setMore] = useState(false);
   useEffect(() => {
     setLine(null);
     setLimit(PAGE);
@@ -58,21 +60,30 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
           {stop.towards && towardsText(stop.towards)}
           {info?.kind === "bus" && ` · ${t("Durak no {code}", { code: stop.code })}`}
         </p>
-        <div className="actions">
+        <div className="actions duo">
           <button type="button" onClick={() => go({ view: "plan", from: here, to: null })}>
             {t("Buradan git")}
           </button>
-          <button type="button" onClick={() => go({ view: "plan", from: null, to: here })}>
-            {t("Buraya gel")}
+          <button type="button" onClick={() => headTo(here)}>
+            {t("Buraya git")}
           </button>
-          <button type="button" onClick={() => go({ view: "reach", at: here })}>
-            {t("Nereye ulaşırım")}
-          </button>
-          <button type="button" onClick={() => go({ view: "board", id: stop.id })}>
-            {t("Durak ekranı")}
+          <button type="button" className="other" aria-label={t("Diğer")} title={t("Diğer")} aria-expanded={more} onClick={() => setMore(!more)}>
+            <Icon name="more" />
           </button>
         </div>
-        <SaveBar id={`stop:${stop.id}`} place={{ ...here, name: stop.name }} />
+        {more && (
+          <>
+            <div className="actions">
+              <button type="button" onClick={() => go({ view: "reach", at: here })}>
+                {t("1 saatte nereye?")}
+              </button>
+              <button type="button" onClick={() => go({ view: "board", id: stop.id })}>
+                {t("Büyük ekranda göster")}
+              </button>
+            </div>
+            <SaveBar id={`stop:${stop.id}`} place={{ ...here, name: stop.name }} />
+          </>
+        )}
         {faults && <Alert>{t("{n} asansör arızalı veya bakımda", { n: faults })}</Alert>}
         {others.length > 0 && (
           <p className="transfers">
@@ -85,8 +96,10 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
             ))}
           </p>
         )}
-        {lines.length > 0 && (
-          <div className="chips" role="group" aria-label={t("Hatta göre süz")}>
+      </div>
+      <div className="scroll">
+        {lines.length > 1 && (
+          <div className="chips line-filter" role="group" aria-label={t("Hatta göre süz")}>
             {lines.map((code) => (
               <button
                 key={code}
@@ -99,11 +112,6 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
             ))}
           </div>
         )}
-      </div>
-      <div className="scroll">
-        <h2>
-          {t("{time} sonrası", { time: hhmm(now) })}
-        </h2>
         {upcoming.length ? (
           <ul className="rows">
             {upcoming.slice(0, limit).map(({ d, w }, i) => (
@@ -112,11 +120,8 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
                   <Badge id={d[1]} />
                   <span className="row-main">{d[3]}</span>
                   <span className="row-time">
-                    <time>
-                      {d[4] ? "~" : ""}
-                      {hhmm(d[0])}
-                    </time>
-                    <small>{w < 60 ? t("şimdi") : w < 3600 ? t("{n} dk", { n: minutes(w) }) : ""}</small>
+                    <time>{w < 60 ? t("şimdi") : w < 3600 ? t("{n} dk", { n: minutes(w) }) : `${d[4] ? "~" : ""}${hhmm(d[0])}`}</time>
+                    <small>{w < 3600 ? `${d[4] ? "~" : ""}${hhmm(d[0])}` : ""}</small>
                   </span>
                 </a>
               </li>

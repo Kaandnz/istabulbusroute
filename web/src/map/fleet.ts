@@ -26,6 +26,10 @@ export class Squad {
   angles = new Float32Array(0);
   /** Araç sırası -> güzergâh. */
   patterns = new Uint32Array(0);
+  /** Araç sırası -> o günün sefer tablosundaki yeri. */
+  trips = new Uint32Array(0);
+  /** Araç sırası -> üstünde olduğu çizgi parçasının ilk noktası. */
+  segments = new Uint32Array(0);
 
   reserve(n: number) {
     if (n <= this.patterns.length) return;
@@ -33,6 +37,8 @@ export class Squad {
     this.colors = new Uint8Array(n * 4).fill(255);
     this.angles = new Float32Array(n);
     this.patterns = new Uint32Array(n);
+    this.trips = new Uint32Array(n);
+    this.segments = new Uint32Array(n);
   }
 }
 
@@ -128,6 +134,8 @@ export class Fleet {
         const n = squad.count++;
         const color = net.lineOf[pattern] * 3;
         squad.patterns[n] = pattern;
+        squad.trips[n] = i;
+        squad.segments[n] = spot.segment;
         squad.positions[n * 3] = spot.lon;
         squad.positions[n * 3 + 1] = spot.lat;
         squad.colors[n * 4] = body[color];

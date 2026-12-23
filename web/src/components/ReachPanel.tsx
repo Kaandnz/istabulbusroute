@@ -16,6 +16,7 @@ export function ReachPanel(props: {
   at: LatLon | null;
   field: ReachField | null;
   failed: boolean;
+  picking: boolean;
   onPicking: () => void;
 }) {
   useLang();
@@ -34,14 +35,16 @@ export function ReachPanel(props: {
 
   return (
     <>
-      <div className="plan-head">
+      <div className="plan-head reach-head">
+        <h1>{t("1 saatte nerelere gidebilirim?")}</h1>
         <PlaceField
           index={index}
           names={props.names}
           letter="A"
           label={t("Nereden")}
+          placeholder={t("Nereden çıkıyorsun?")}
           at={at}
-          picking={!at}
+          picking={props.picking}
           onPicking={props.onPicking}
           onPick={(p) => go({ view: "reach", at: p }, true)}
         />
@@ -69,7 +72,7 @@ export function ReachPanel(props: {
               </li>
             ))}
           </ul>
-          <p className="hint">{t("Saati aşağıdan kaydır: aynı yerden gece ve gündüz ne kadar farklı, gör.")}</p>
+          <p className="hint">{t("Saati değiştir: aynı yerden gece ve gündüz ne kadar farklı, gör.")}</p>
           <h2>{t("Varılan ilçe merkezleri")}</h2>
           <ul className="rows">
             {found.districts.map(({ p, s }) => (

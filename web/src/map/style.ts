@@ -53,6 +53,11 @@ export function paletteAt(k: number): Palette {
 /** deck.gl ağ katmanı bunun altına, otobüsler LABELS'ın altına girer. */
 export const ANCHOR_ROUTES = "anchor-routes";
 export const ANCHOR_LABELS = "anchor-labels";
+/** Düz araçlar bunun altında, 3D sahne üstünde, yazılar ikisinin de üstünde. */
+export const ANCHOR_3D = "anchor-3d";
+export const FIRST_LABEL = "label-road";
+/** 3D deniz bunun, 3D binalar ANCHOR_ROUTES'un altına girer. */
+export const ABOVE_WATER = "waterway";
 
 const NAME = ["coalesce", ["get", "name:tr"], ["get", "name"]];
 const SOURCE = "omt";
@@ -73,9 +78,19 @@ const ROADS: { id: string; classes: string[]; minzoom: number; width: number[]; 
 
 const wider = (width: number[], by: number) => width.map((v, i) => (i % 2 ? v + by : v));
 
-/** Altlıktaki renklerin tümü; hem ilk stil hem ışık değişimi buradan beslenir. */
-export function basemapPaint(k: number): [layer: string, property: string, value: unknown][] {
+/** Altlıktaki renklerin tümü; hem ilk stil hem ışık değişimi buradan beslenir. `snow`: tutan kar, 0..1. */
+export function basemapPaint(k: number, snow = 0): [layer: string, property: string, value: unknown][] {
   const p = paletteAt(k);
+  if (snow > 0) {
+    const whiten = (key: "land" | "park" | "building", day: string, night: string, most: number) => {
+      const from = mixRgb(NIGHT[key], DAY[key], k);
+      const to = mixRgb(night, day, k);
+      p[key] = css(from.map((v, i) => Math.round(v + (to[i] - v) * snow * most)) as Rgb);
+    };
+    whiten("land", "#FBFDFE", "#26333C", 1);
+    whiten("park", "#EDF4F3", "#22312F", 0.9);
+    whiten("building", "#F6F9FA", "#33424C", 1);
+  }
   return [
     ["land", "background-color", p.land],
     ["park", "fill-color", p.park],
@@ -104,6 +119,16 @@ export function basemapPaint(k: number): [layer: string, property: string, value
     ["label-town", "text-halo-color", p.halo],
   ];
 }
+
+/** Araca binince ufukta görünen gökyüzü. */
+export const skyAt = (k: number, horizon?: string) => ({
+  "sky-color": css(mixRgb("#0B1620", "#7FB6D6", k)),
+  "horizon-color": horizon ?? css(mixRgb("#24384A", "#EAF3F5", k)),
+  "fog-color": horizon ?? css(mixRgb("#16222B", "#EAF1F2", k)),
+  "sky-horizon-blend": 0.7,
+  "horizon-fog-blend": 0.6,
+  "fog-ground-blend": 0.82,
+});
 
 export function buildStyle(k: number): StyleSpecification {
   const empty = { type: "FeatureCollection", features: [] };
@@ -219,6 +244,7 @@ export function buildStyle(k: number): StyleSpecification {
     },
     { id: ANCHOR_ROUTES, type: "line", source: "none", paint: {} },
     { id: ANCHOR_LABELS, type: "line", source: "none", paint: {} },
+    { id: ANCHOR_3D, type: "line", source: "none", paint: {} },
     label("label-road", "transportation_name", {
       minzoom: 13,
       filter: [
@@ -291,7 +317,8 @@ export function buildStyle(k: number): StyleSpecification {
     }),
     label("label-town", "place", {
       maxzoom: 15.5,
-      filter: inClass("town", "city"),
+      // Yakından bakınca kocaman "İstanbul" yazısı yapıların üstüne düşmesin.
+      filter: ["step", ["zoom"], inClass("town", "city"), 14, inClass("town")],
       layout: {
         "text-field": NAME,
         "text-font": ["Noto Sans Bold"],
@@ -319,6 +346,7 @@ export function buildStyle(k: number): StyleSpecification {
     glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
     light: { anchor: "viewport", color: "#ffffff", intensity: 0.25, position: [1.2, 200, 35] },
     transition: { duration: 250, delay: 0 },
+    sky: skyAt(k),
     sources: {
       [SOURCE]: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
       none: { type: "geojson", data: empty },

@@ -8,12 +8,14 @@ interface Live {
   traffic: { value: number; at: string } | null;
   /** Durak numarası -> arızalı asansör sayısı */
   lifts: Record<string, number>;
+  /** Bugünün saatlik havası (24 değer). */
+  weather: { temp: number[]; code: number[]; wind: number[] } | null;
   fares: Fares | null;
   /** Hat -> gün -> 24 saat; hattın en yoğun saatine göre yüzde */
   crowding: Record<string, Partial<Record<Service, number[]>>>;
 }
 
-let state: Live = { traffic: null, lifts: {}, fares: null, crowding: {} };
+let state: Live = { traffic: null, weather: null, lifts: {}, fares: null, crowding: {} };
 const listeners = new Set<() => void>();
 const put = (change: Partial<Live>) => {
   state = { ...state, ...change };
@@ -37,6 +39,7 @@ export function startLive() {
   get("/api/crowding").then((crowding) => put({ crowding }), () => {});
 }
 
+export const getLive = () => state;
 export const useLive = () =>
   useSyncExternalStore(
     (f) => {

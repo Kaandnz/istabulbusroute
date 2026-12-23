@@ -1,5 +1,6 @@
 /** Adres çubuğu = ekranın durumu. Bağlantı paylaşılınca aynı hat veya yolculuk açılır. */
 import { useSyncExternalStore } from "react";
+import { layout } from "./layout";
 import type { LatLon } from "./types";
 
 export type Route =
@@ -9,6 +10,9 @@ export type Route =
   | { view: "place"; id: string }
   | { view: "reach"; at: LatLon | null }
   | { view: "board"; id: number }
+  | { view: "game" }
+  /** `trail` boşsa bütün yerler. */
+  | { view: "explore"; trail: string | null }
   | { view: "plan"; from: LatLon | null; to: LatLon | null };
 
 const point = (text: string | undefined): LatLon | null => {
@@ -24,7 +28,11 @@ function parse(hash: string): Route {
   if (view === "yer" && a) return { view: "place", id: a };
   if (view === "erisim") return { view: "reach", at: point(a) };
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
+  if (view === "oyun") return { view: "game" };
+  if (view === "gezi") return { view: "explore", trail: a || null };
   if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
+  // Telefonda uygulama doğrudan "nereye?" diye açılır.
+  if (!hash && layout() !== "wide") return { view: "plan", from: null, to: null };
   return { view: "home" };
 }
 
@@ -40,6 +48,10 @@ export function href(route: Route): string {
       return `#/erisim/${text(route.at)}`;
     case "board":
       return `#/ekran/${route.id}`;
+    case "game":
+      return "#/oyun";
+    case "explore":
+      return route.trail ? `#/gezi/${route.trail}` : "#/gezi";
     case "plan":
       return `#/yol/${text(route.from)}/${text(route.to)}`;
     default:
@@ -73,4 +85,5 @@ const subscribe = (f: () => void) => {
   addEventListener("hashchange", f);
   return () => removeEventListener("hashchange", f);
 };
+export const currentRoute = snapshot;
 export const useRoute = () => useSyncExternalStore(subscribe, snapshot);

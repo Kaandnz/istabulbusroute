@@ -1,37 +1,47 @@
-/** Seçili yolculuğun zaman içindeki yolu: "Yolculuğu izle" kamerası bunu takip eder. */
-import { groupOfLine } from "./lines";
-import type { Journey, LatLon, PlanOption } from "./types";
+/** Planlanan yolculuğun parçaları: yürü, bekle, bin. "Yolculuğu izle" bunları sırayla oynatır. */
+import { colorOf, groupOfLine } from "./lines";
+import type { Leg } from "./map/voyage";
+import { t } from "./i18n";
+import type { Journey, LatLon, PlanLeg, PlanOption } from "./types";
 
-export interface TrackPoint {
-  /** Günün saniyesi; gece yarısını aşan yolculukta 86400'ü geçer. */
-  t: number;
-  lon: number;
-  lat: number;
-  zoom: number;
+/** Aracın durduğu nokta, çizgi üstünde. Durağın kendi koordinatı metroda 150 metre öteye düşebiliyor. */
+function onPath(leg: PlanLeg, frac: number): LatLon {
+  const i = Math.max(1, leg.shape.findIndex((p) => p[2] >= frac));
+  const [a, b] = [leg.shape[i - 1], leg.shape[i] ?? leg.shape[leg.shape.length - 1]];
+  const k = b[2] > a[2] ? Math.min(1, Math.max(0, (frac - a[2]) / (b[2] - a[2]))) : 0;
+  return { lon: a[0] + (b[0] - a[0]) * k, lat: a[1] + (b[1] - a[1]) * k };
 }
 
-const ZOOM = { walk: 16.4, bus: 15, metrobus: 14.6, rail: 14.2, ferry: 14.2, minibus: 15 };
-
-export function trackOf(from: LatLon, to: LatLon, option: PlanOption, journey: Journey): TrackPoint[] {
+export function legsOf(from: LatLon, to: LatLon, option: PlanOption, journey: Journey, night: boolean, target = ""): (Leg & { place?: string })[] {
   const { legs, walks } = option;
   const { times } = journey;
-  const track: TrackPoint[] = [];
-  const add = (t: number, at: LatLon, zoom: number) => track.push({ t, lon: at.lon, lat: at.lat, zoom });
-
-  add(times[0] - walks[0].seconds, from, ZOOM.walk);
+  const out: (Leg & { place?: string })[] = [];
+  const last = times[times.length - 1];
+  out.push({ kind: "walk", from, to: onPath(legs[0], legs[0].frac[0]), t0: times[0] - Math.max(20, walks[0].seconds), t1: times[0], place: legs[0].board.name });
   legs.forEach((leg, i) => {
     const [on, off] = [times[i * 2], times[i * 2 + 1]];
-    const [f0, f1] = leg.frac;
-    const zoom = ZOOM[groupOfLine(leg.line)];
-    add(on, leg.board, ZOOM.walk);
-    for (const [lon, lat, f] of leg.shape) {
-      if (f > f0 && f < f1) track.push({ t: on + ((f - f0) / (f1 - f0)) * (off - on), lon, lat, zoom });
-    }
-    add(off, leg.alight, ZOOM.walk);
+    out.push({
+      kind: "ride",
+      pattern: leg.pattern,
+      line: leg.line,
+      group: groupOfLine(leg.line),
+      color: colorOf(leg.line, night),
+      f0: leg.frac[0],
+      f1: leg.frac[1],
+      t0: on,
+      t1: off,
+      stops: [],
+      trip: -1,
+      place: leg.alight.name,
+    });
     const next = legs[i + 1];
+    if (!next) return;
     // Aktarmada önce yürünür, sonra araç beklenir.
-    if (next) add(Math.min(off + walks[i + 1].seconds, times[i * 2 + 2]), next.board, ZOOM.walk);
+    const board = times[i * 2 + 2];
+    const there = Math.min(off + Math.max(15, walks[i + 1].seconds), board);
+    out.push({ kind: "walk", from: onPath(leg, leg.frac[1]), to: onPath(next, next.frac[0]), t0: off, t1: there, place: next.board.name });
+    if (board - there > 20) out.push({ kind: "wait", at: onPath(next, next.frac[0]), t0: there, t1: board });
   });
-  add(times[times.length - 1] + walks[walks.length - 1].seconds, to, ZOOM.walk);
-  return track;
+  out.push({ kind: "walk", from: onPath(legs[legs.length - 1], legs[legs.length - 1].frac[1]), to, t0: last, t1: last + Math.max(20, walks[walks.length - 1].seconds), place: target || t("Varış") });
+  return out.filter((l) => l.t1 > l.t0);
 }

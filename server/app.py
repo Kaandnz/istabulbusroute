@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .data import BUILD, ROOT, SERVICES, Live
 from .journeys import ALL_GROUPS
-from .notices import lift_faults, notices, traffic_index
+from .notices import lift_faults, notices, traffic_index, weather
 
 CHECK_EVERY = 24 * 3600
 CHECK_STAMP = BUILD / "last_check"
@@ -120,6 +120,26 @@ def around(
     return live.get().around(lat, lon, check_service(day))
 
 
+@app.get("/api/search")
+def search(
+    q: str = Query(max_length=80),
+    lat: float | None = Query(None, ge=40, le=42),
+    lon: float | None = Query(None, ge=27, le=31),
+    limit: int = Query(8, ge=1, le=20),
+) -> list[list]:
+    """Mekânlar: [kimlik, ad, tür, semt, enlem, boylam]. Konum verilirse yakındaki şube öne geçer."""
+    near = (lat, lon) if lat is not None and lon is not None else None
+    return live.get().search(q, near, limit)
+
+
+@app.get("/api/pois/{poi_id}")
+def poi(poi_id: str) -> list:
+    found = live.get().poi(poi_id)
+    if not found:
+        raise HTTPException(404, "Böyle bir mekân yok")
+    return found
+
+
 @app.get("/api/plan")
 def plan(
     from_lat: float = Query(ge=40, le=42),
@@ -163,8 +183,8 @@ def fares() -> FileResponse:
 
 @app.get("/api/now")
 def now() -> dict:
-    """Anlık durum: trafik indeksi (0-100) ve arızalı asansörler."""
-    return {"traffic": traffic_index.get(), "lifts": lift_faults.get()}
+    """Anlık durum: trafik indeksi (0-100), arızalı asansörler ve bugünün saatlik havası."""
+    return {"traffic": traffic_index.get(), "lifts": lift_faults.get(), "weather": weather.get()}
 
 
 if (ROOT / "web" / "dist").exists():

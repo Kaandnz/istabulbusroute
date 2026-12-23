@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { clock } from "../clock";
 import { hhmm, serviceName, upper, useClock, wait } from "../format";
 import { lower, t, useLang } from "../i18n";
@@ -14,7 +14,7 @@ import type { LatLon, StopDetail } from "../types";
 import { Icon } from "./ui";
 
 /** Favori yıldızı; verilirse "Ev" ve "İş" olarak kaydetme. */
-export function SaveBar({ id, place }: { id: FavoriteKey; place?: LatLon & { name: string } }) {
+export function SaveBar({ id, place, children }: { id: FavoriteKey; place?: LatLon & { name: string }; children?: ReactNode }) {
   useLang();
   const { favorites, home, work } = useSettings();
   const on = favorites.includes(id);
@@ -22,6 +22,7 @@ export function SaveBar({ id, place }: { id: FavoriteKey; place?: LatLon & { nam
   const spot = place && { lat: place.lat, lon: place.lon, name: place.name };
   return (
     <div className="save-bar">
+      {children}
       <button type="button" aria-pressed={on} onClick={() => settings.toggleFavorite(id)}>
         <Icon name="star" />
         {on ? t("Favorilerde") : t("Favorilere ekle")}
@@ -123,7 +124,7 @@ export function Board({ stop }: { stop: StopDetail | null }) {
           <li key={`${d[1]}${d[0]}${d[3]}`}>
             <b>{upper(labelOf(lineOf(d[1])))}</b>
             <span>{upper(d[3])}</span>
-            <time>{w < 60 ? t("ŞİMDİ") : `${Math.round(w / 60)}${t("DK")}`}</time>
+            <time>{w < 60 ? t("ŞİMDİ") : `${Math.round(w / 60)} ${t("DK")}`}</time>
           </li>
         ))}
         {stop && !next.length && <li className="empty">{upper(t("Üç saat içinde sefer yok"))}</li>}

@@ -2,9 +2,13 @@ import { useMemo, useState } from "react";
 import type { Index } from "../api";
 import { distance, number, placeKind, serviceName, towardsText, useClock } from "../format";
 import { lower, t, useLang } from "../i18n";
+import { useLayout } from "../layout";
 import { GROUPS, groupName, groupOfLine, lineOf } from "../lines";
+import { headTo } from "../me";
 import { go, href } from "../route";
-import type { Around, Place } from "../types";
+import type { Around, Group, Place, Service } from "../types";
+import { landmarkOf } from "../alive/places";
+import { SightHead, SightsNear } from "./Explore";
 import { SaveBar } from "./extras";
 import { Badge, GroupIcon, Icon, Notice, StopMark } from "./ui";
 
@@ -14,6 +18,7 @@ const LINES = 12;
 export function PlacePanel({ place, around, index }: { place: Place; around: Around; index: Index }) {
   useLang();
   const { service } = useClock();
+  const phone = useLayout() !== "wide";
   const [opened, setOpened] = useState<string | null>(null);
   const inside = useMemo(
     () =>
@@ -29,6 +34,15 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
     .filter((x) => x.lines.length)
     .sort((a, b) => Number(b.g === "rail") - Number(a.g === "rail"));
 
+  const spot = landmarkOf(place.id);
+  if (spot)
+    return (
+      <div className="scroll sight-page">
+        <SightHead spot={spot} />
+        <SightsNear spot={spot} />
+        <Nearby place={place} groups={groups} opened={opened} setOpened={setOpened} around={around} index={index} inside={inside} service={service} />
+      </div>
+    );
   return (
     <>
       <div className="stop-head">
@@ -38,16 +52,39 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
           <button type="button" onClick={() => go({ view: "plan", from: here, to: null })}>
             {t("Buradan git")}
           </button>
-          <button type="button" onClick={() => go({ view: "plan", from: null, to: here })}>
-            {t("Buraya gel")}
-          </button>
-          <button type="button" className="wide" onClick={() => go({ view: "reach", at: here })}>
-            {t("Buradan bir saatte nereye ulaşırım")}
+          {/* Telefonda "Buraya git" ekranın altında sabit durur. */}
+          {!phone && (
+            <button type="button" onClick={() => headTo(here)}>
+              {t("Buraya git")}
+            </button>
+          )}
+          <button type="button" className={phone ? undefined : "wide"} onClick={() => go({ view: "reach", at: here })}>
+            {phone ? t("1 saatte nereye?") : t("1 saatte nerelere gidebilirim?")}
           </button>
         </div>
         <SaveBar id={`place:${place.id}`} place={{ ...here, name: place.name }} />
       </div>
       <div className="scroll">
+        <Nearby place={place} groups={groups} opened={opened} setOpened={setOpened} around={around} index={index} inside={inside} service={service} />
+      </div>
+    </>
+  );
+}
+
+/** Buradan geçen hatlar ve yürüme mesafesindeki duraklar. */
+function Nearby(props: {
+  place: Place;
+  groups: { g: Group; lines: Around["lines"] }[];
+  opened: string | null;
+  setOpened: (g: string | null) => void;
+  around: Around;
+  index: Index;
+  inside: Place[];
+  service: Service;
+}) {
+  const { place, groups, opened, setOpened, around, index, inside, service } = props;
+  return (
+    <>
         <h2>
           {place.kind === "ilçe" ? t("Merkezinden geçen hatlar") : t("Yakınından geçen hatlar")},{" "}
           {lower(serviceName(service))}
@@ -132,7 +169,6 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
             </ul>
           </>
         )}
-      </div>
     </>
   );
 }
