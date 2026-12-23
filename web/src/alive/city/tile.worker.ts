@@ -28,6 +28,8 @@ export interface CityTile {
   normal: Int8Array;
   uv: Float32Array;
   tint: Uint8Array;
+  /** Binanın ortası: yol verirken bütün olarak alçalır. */
+  home: Int16Array;
   index: Uint32Array;
   /** Bina dibindeki yumuşak gölge: x, y, koyuluk (0/1) */
   skirt: Float32Array;
@@ -73,6 +75,9 @@ class Mesh {
   normal: number[] = [];
   uv: number[] = [];
   tint: number[] = [];
+  home: number[] = [];
+  /** Kurulan binanın ortası. */
+  root: [number, number] = [0, 0];
   index: number[] = [];
 
   vertex(x: number, y: number, z: number, n: [number, number, number], kind: number, u: number, v: number, c: number[], seed: number) {
@@ -80,6 +85,7 @@ class Mesh {
     this.normal.push(n[0] * 127, n[1] * 127, n[2] * 127, kind);
     this.uv.push(u, v);
     this.tint.push(c[0], c[1], c[2], seed * 255);
+    this.home.push(this.root[0], this.root[1]);
     return this.position.length / 3 - 1;
   }
   /** Yüzü köşelerinden bulunan çokgen. */
@@ -155,6 +161,7 @@ function buildCity(tile: VectorTile, job: TileJob, corner: [number, number], siz
     if (near.some(([x, y, r]) => Math.hypot(cx - x, cy - y) < r)) continue;
     const a = area(outer);
     if (a < 9) continue;
+    mesh.root = [Math.round(cx), Math.round(cy)];
     const cut = outer.some(([x, y]) => edge(x) || edge(-y));
     const seed = cut ? hash(Math.round((cx + corner[0]) / 60), Math.round((cy + corner[1]) / 60)) : hash(cx, cy);
     const known = Number(properties.render_height ?? 5);
@@ -224,6 +231,7 @@ function buildCity(tile: VectorTile, job: TileJob, corner: [number, number], siz
     normal: new Int8Array(mesh.normal),
     uv: new Float32Array(mesh.uv),
     tint: new Uint8Array(mesh.tint),
+    home: new Int16Array(mesh.home),
     index: new Uint32Array(mesh.index),
     skirt: new Float32Array(skirt),
     skirtIndex: new Uint32Array(skirtIndex),

@@ -30,7 +30,7 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 
 - [Rakamlarla](#rakamlarla)
 - [Neler yapabiliyor?](#neler-yapabiliyor)
-  - [Yol tarifi](#yol-tarifi) · [Yolculuğu izle](#yolculuğu-izle) · [Hatlar ve duraklar](#hatlar-ve-duraklar) · [Mekân arama](#mekân-arama)
+  - [Yol tarifi](#yol-tarifi) · [Yoldayım](#yoldayım) · [Yolculuğu izle](#yolculuğu-izle) · [Hatlar ve duraklar](#hatlar-ve-duraklar) · [Mekân arama](#mekân-arama)
   - [1 saatte nereye?](#1-saatte-nerelere-gidebilirim) · [Yaşayan şehir](#yaşayan-şehir) · [Gezi](#gezi) · [Durak ekranı](#durak-ekranı) · [Kedi](#kediyle-oyna)
 - [Telefonda](#telefonda)
 - [Kurulum](#kurulum)
@@ -75,7 +75,7 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 
 <img src="docs/media/yol-tarifi.webp" width="900" alt="Kadıköy'den Taksim'e yolculuk: 39 dakika, M4, Marmaray ve M2, adımlarıyla">
 
-Gideceğin yeri yaz: mahalle, durak, AVM, hastane, kafe. Yola konumundan çıkılır.
+Gideceğin yeri yaz: mahalle, durak, AVM, hastane, kafe. Yola konumundan çıkılır. Yürüyüşler gerçek sokaklardan çizilir.
 
 - **En iyi yolculuk büyük kartta:** kapıdan kapıya süre, kaçta çıkacağın, kaçta varacağın, ücret ve adımlar.
 - **Yetişemeyeceğin sefer gösterilmez.** Durağa yürüme süresi hesaba katılır; az kaldıysa "1 dk içinde çık" yazar.
@@ -84,6 +84,19 @@ Gideceğin yeri yaz: mahalle, durak, AVM, hastane, kafe. Yola konumundan çıkı
 - **Tercihler:** en hızlı, az yürüme, az aktarma, aktarmasız, varış saati, yalnız belli bir hat, yalnız belli araçlar.
 - **Merdivensiz git:** asansörü doğrulanmış istasyonları kullanır; arızalı asansörü adımda söyler.
 - **Kalabalık saat** uyarısı, hattın geçmiş biniş verisinden gelir.
+- **Kaçta çıksam?** Önümüzdeki üç saatte hangi çıkış daha kısa sürer, dönüşte en geç kaçta çıkmalı.
+- **Manzaralı yol:** vapur ya da sahil tramvayı çok uzatmıyorsa kendini önerir, ne kadar geç varacağını söyler.
+- **Yolda uğra:** eczane, market, fırın ya da postane; yolu kaç dakika uzattığıyla.
+- **Paylaş:** varış saatini gönder ya da takvime ekle. Bağlantıda ev adresin değil, bindiğin durak yazar.
+
+### Yoldayım
+
+"Yola çıktım" deyince ekranda yalnız sıradaki iş yazar: *270 m yürü*, *Burada bekle*, *2 istasyon sonra in*.
+
+- İnmeden bir durak önce ses, titreşim ve sesli uyarı gelir.
+- Araç kaçarsa bulunduğun yerden yeni yol çıkar.
+- Metroda ve Marmaray'da konum kesilince tarifeye göre ilerler ve bunu söyler.
+- Konumun telefondan çıkmaz. Ekran açık kaldıkça çalışır; telefonu kilitlersen durur, tarayıcı buna izin vermiyor.
 
 ### Yolculuğu izle
 
@@ -97,6 +110,8 @@ Gideceğin yeri yaz: mahalle, durak, AVM, hastane, kafe. Yola konumundan çıkı
 4. Varacağın durak, hattın renginde göğe uzanan bir ışıkla uzaktan görünür.
 5. Yanından geçtiğin yerler adıyla çıkar: "Sağında Haydarpaşa Garı".
 6. Varınca süre, ücret ve yolda gördüklerin özetlenir.
+
+Varınca yolculuğun 10 saniyelik dikey videosunu paylaşabilirsin.
 
 Alttaki çubuk gerçek otobüs tabelası gibidir; bir parçasına dokununca oraya atlanır. Serbest binişte hız ve durak anonsu da vardır.
 
@@ -131,7 +146,11 @@ Bir mekânı açınca yakınındaki duraklar ve oradan geçen hatlar da listelen
 
 Bir nokta seç; 15, 30, 45 ve 60 dakikada varabildiğin yerler renklensin. Saati değiştirip aynı yerden gece ile gündüzün farkını görebilirsin.
 
+**Ortada buluşalım:** arkadaşının nerede olduğunu da yaz; herkese en adil yerler, kişi kişi süreleri ve yakındaki kafelerle sıralansın.
+
 ### Yaşayan şehir
+
+Açılışta kamera vapurun arkasından Kız Kulesi'nin üstüne yükselir; gökyüzü, ışık ve ay o anın gerçeğidir. İlk giriş sekiz saniye, sonrakiler iki; dokunan beklemez.
 
 <img src="docs/media/gun.webp" width="760" alt="Zaman hızlanıyor: gece haritası gün doğumuyla aydınlanıyor, araç sayısı artıyor">
 
@@ -150,6 +169,7 @@ Yakınlaşınca harita 3D şehre dönüşür: çatılı, pencereli binalar, ağa
 <img src="docs/media/gezi.webp" width="900" alt="Sultanahmet Camii sayfası: 3D maket, kısa anlatım ve haritadaki yeri">
 
 - **62 yer:** her birinin parmakla çevrilen 3D maketi, kısa anlatımı, ne kadar süreceği ve nasıl gidileceği.
+- **Kendi gezini kur:** yerleri seç; sıraya dizer, aralarını toplu taşımayla bağlar, yemek molası verir, güne sığmıyorsa ya da o gün kapalı yer varsa söyler. Kapalı günler yerlerin resmî sayfalarından, kaynağı ve bakıldığı tarihle.
 - **7 hazır rota:** "İstanbul'da ilk gün" gibi; yürüme süreleriyle, istersen havadan izlenir.
 - **Gezi pasaportu:** gördüğün yerleri damgala.
 
@@ -193,7 +213,9 @@ Bütün arayüz **Türkçe ve İngilizce**dir; ekran okuyucu etiketleri ve "az h
 | Açılış | Mekân arama | Adımlar | Hat |
 |:---:|:---:|:---:|:---:|
 | <img src="docs/media/tel-acilis.webp" width="210" alt="Telefon açılış ekranı"> | <img src="docs/media/tel-arama.webp" width="210" alt="Telefonda hastane araması"> | <img src="docs/media/tel-adimlar.webp" width="210" alt="Telefonda yolculuk adımları"> | <img src="docs/media/tel-hat.webp" width="210" alt="Telefonda 500T hattı"> |
-| **Gezilecek yer** | **Yolda** | **Varış** | |
+| **Kaçta çıksam?** | **Yoldayım** | **Ortada buluşalım** | **Kendi gezini kur** |
+| <img src="docs/media/tel-kacta.webp" width="210" alt="Telefonda çıkış saatine göre süre grafiği"> | <img src="docs/media/tel-yoldayim.webp" width="210" alt="Telefonda takip ekranı: Burada bekle"> | <img src="docs/media/tel-bulus.webp" width="210" alt="Telefonda iki kişiye en adil buluşma yerleri"> | <img src="docs/media/tel-gezi-kur.webp" width="210" alt="Telefonda saat saat gezi planı"> |
+| **Gezilecek yer** | **Yolculuk** | **Varış** | |
 | <img src="docs/media/tel-yer.webp" width="210" alt="Telefonda Galata Kulesi"> | <img src="docs/media/tel-yolda.webp" width="210" alt="Telefonda aktarma yürüyüşü"> | <img src="docs/media/tel-varis.webp" width="210" alt="Telefonda varış kartı"> | |
 
 ## Kurulum
@@ -328,7 +350,9 @@ flowchart LR
 
 - **Saatler yaklaşık.** İETT dosyasında yalnızca ilk ve son durağın saati var. Sürenin %60'ının trafikten etkilendiği varsayılır; o günkü kaza ya da yağmur bilinmez. Metroda ara istasyonlar hattın ortalama hızından bulunur.
 - **`~` işaretli saatler** kesin tarife değil, "10 dakikada bir" gibi sıklıktan türetilmiştir.
-- **Yürüyüşler kuş uçuşu** gösterilir; süresi %25 pay eklenerek hesaplanır.
+- **Yürüyüşler** haritadaki sokaklardan çizilir. Sokağı haritada olmayan ya da karosu inmeyen yerde kuş uçuşuna %25 pay eklenir. Yokuş hesaba katılmaz.
+- **Kapalı günler** yalnız haftalıktır; bayram ve özel günler yazmaz. Resmî sayfasında bulunamayan yer boş bırakıldı.
+- **Yolda uğranan yerin** o saatte açık olup olmadığı bilinmez.
 - **Ücretler** ilk binişten sonraki 120 dakikada aktarma indirimiyle hesaplanır. Bölgesel hatlarda "en çok" yazar; tarifede bulunamayan vapur varsa tutarın yanında `+` olur. Kişiye özel deniz aktarması indirimi hesaba katılmaz.
 - **Kalabalık** hattın kendi en yoğun saatine oranıdır, araç başına yolcu değildir.
 - **Asansör:** kaynakta bilgisi girilmemiş istasyonlar "yok" değil, "doğrulanmadı" sayılır.
@@ -343,7 +367,7 @@ flowchart LR
 
 - Hesap, reklam, izleme ya da analiz kodu yoktur.
 - **Yol tarifi ve arama telefonundan çıkmaz:** nereden nereye gittiğin ve ne aradığın hiçbir sunucuya gönderilmez, çünkü sunucu yoktur.
-- Ev, iş, favoriler, son gidilen yerler ve pasaport yalnızca senin tarayıcında saklanır. Konum yalnızca sen isteyince sorulur.
+- Ev, iş, favoriler, son gidilen yerler ve pasaport yalnızca senin tarayıcında saklanır. Konum yalnızca sen isteyince sorulur; "Yoldayım" açıkken izlenir, hesap telefonda yapılır.
 - Harita karoları OpenFreeMap'ten iner; o servis baktığın bölgenin karolarını istediğini görür. Duyurular Metro İstanbul'dan, hava Open-Meteo'dan alınır; onlara konumun gönderilmez.
 
 ## Klasör yapısı
@@ -363,11 +387,14 @@ pipeline/          veriyi indirir ve kurar
 server/app.py      uygulamayı bu bilgisayarda açar, veriyi günceller
 web/src/
   engine/          yol tarifi, erişim, hat, durak, mekân araması; arka plan işçisi
+  guide/           "Yoldayım" ekranı
+  tour/            kendi gezini kur
+  opening/         açılış sahnesi
   components/      paneller, arama, telefon düzeni, yolculuk çubuğu
   map/             harita, araçlar, yolculuk yönetmeni, video
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
-web/tests/         45 test: motor, arama, anlık servisler
+web/tests/         83 test: motor, arama, yürüyüş, takip, buluşma, gezi
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
 yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca
@@ -377,7 +404,8 @@ docs/media/        bu sayfadaki görüntüler
 
 ## Sırada ne var?
 
-- [ ] Gerçek sokaklardan yürüyüş tarifi
+- [x] Gerçek sokaklardan yürüyüş tarifi
+- [ ] Tepeler: Galata, Süleymaniye ve Çamlıca'da denendi, hatlar yere tam oturmadığı için bırakıldı (`deneme/tepeler` dalı)
 - [ ] Canlı otobüs konumu (İBB'den erişim bekliyor)
 - [x] İnternette herkese açık yayın: [istanbul3dmap.web.app](https://istanbul3dmap.web.app)
 
@@ -402,7 +430,9 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 **İstanbul Ulaşım** puts all of Istanbul's public transport on a living 3D map ([open it](https://istanbul3dmap.web.app)): buses, metrobus, metro, trams, Marmaray, ferries, minibuses and shared taxis.
 
 - Door-to-door directions with up to two changes, fares with transfer discounts, step-free routes and only the departures you can still catch.
-- Watch the trip play out in 3D, with a cat riding on the roof.
+- Watch the trip play out in 3D, with a cat riding on the roof, and share it as a 10-second video.
+- On the way: big next-step instructions, an alert one stop before yours, a new route if you miss the bus.
+- Meet friends in the middle, take the scenic route, stop at a pharmacy on the way, or build your own day tour.
 - Search 74,000 places with no paid API and no key.
 - No server at all: routing and search run in your browser, and keep working offline.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.

@@ -290,6 +290,7 @@ export class City {
       g.setAttribute("aNormal", new BufferAttribute(tile.normal, 4, true));
       g.setAttribute("aUv", new BufferAttribute(tile.uv, 2));
       g.setAttribute("aTint", new BufferAttribute(tile.tint, 4, true));
+      g.setAttribute("aHome", new BufferAttribute(tile.home, 2));
       g.setIndex(new BufferAttribute(tile.index, 1));
       g.boundingSphere = bounds;
       if (!this.small) place(g, this.buildingShadow, 0);

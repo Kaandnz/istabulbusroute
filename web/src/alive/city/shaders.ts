@@ -19,7 +19,7 @@ float growth(vec2 world, float seed) {
 }`;
 
 export const BUILDING_VERTEX = `
-attribute vec4 aNormal; attribute vec2 aUv; attribute vec4 aTint;
+attribute vec4 aNormal; attribute vec2 aUv; attribute vec4 aTint; attribute vec2 aHome;
 varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind; varying vec3 vWorld; varying float vRise;
 uniform vec3 uEye; uniform vec4 uHole;
 ${GROW}
@@ -35,7 +35,7 @@ float bow(vec2 at) {
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vRise = growth(world.xy, aTint.a);
-  world.z *= vRise * bow(world.xy);
+  world.z *= vRise * bow((modelMatrix * vec4(aHome, 0.0, 1.0)).xy);
   vNormal = aNormal.xyz; vKind = floor(aNormal.w * 127.0 + 0.5); vUv = aUv; vTint = aTint; vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
