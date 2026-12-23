@@ -280,7 +280,7 @@ export const EN: Record<string, string> = {
   "Sıradaki durak": "Next stop",
   "Son durak, {name}": "Last stop, {name}",
   "Sıradaki durak, {name}": "Next stop, {name}",
-  "Durak anonsu": "Stop announcements",
+  Ses: "Sound",
   "Kusursuz!": "Perfect!",
   "Güzel oyundu": "Good game",
   "Bir daha dene": "Try again",

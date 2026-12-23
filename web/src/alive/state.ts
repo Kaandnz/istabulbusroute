@@ -12,12 +12,12 @@ export interface Alive {
   visited: string[];
   /** Hat tahmin oyununda en iyi sonuç. */
   best: number;
-  /** Araca binince durak anonsu. */
+  /** Yolculukta ortam sesi, araçta durak anonsu. */
   sound: boolean;
 }
 
 const KEY = "canli";
-const DEFAULTS: Alive = { on: true, sky: "real", cats: [], visited: [], best: 0, sound: false };
+const DEFAULTS: Alive = { on: true, sky: "real", cats: [], visited: [], best: 0, sound: true };
 
 function load(): Alive {
   try {

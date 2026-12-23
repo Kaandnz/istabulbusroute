@@ -1,5 +1,6 @@
 /** Araçtaki durak anonsu: iki notalık zil ve tarayıcının kendi sesiyle durak adı. */
 let audio: AudioContext | null = null;
+export const context = () => (audio ??= new AudioContext());
 
 function chime() {
   audio ??= new AudioContext();

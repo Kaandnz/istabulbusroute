@@ -1,10 +1,12 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { placeIdOf } from "../alive/places";
 import { spotOf } from "../alive/sights";
+import type { Ambience, Around } from "../alive/ambience";
 import { announce, chimeOnce, hush } from "../alive/sound";
 import { alive, useAlive } from "../alive/state";
 import { clock } from "../clock";
 import { hhmm, span, upper, useClock } from "../format";
+import type { Mode } from "../types";
 import { getLang, t, useLang } from "../i18n";
 import { inkOn, labelOf, lineOf } from "../lines";
 import type { Leg, Voyage, VoyageStep } from "../map/voyage";
@@ -91,6 +93,9 @@ function Roll({ text }: { text: string }) {
   );
 }
 
+const SOUNDS: Partial<Record<Mode, Around["on"]>> = { ferry: "sea", tram: "tram", funicular: "tram", metro: "train", train: "train", cable: "walk" };
+const isNight = () => document.documentElement.dataset.light === "night";
+
 /** Altta duran çubuk: nerede olduğun, sıradaki ne, nasıl çıkarsın. */
 export function VoyageBar({ trip, step, run, onLeave }: { trip: Trip; step: VoyageStep; run: Voyage | null; onLeave: () => void }) {
   useLang();
@@ -120,6 +125,25 @@ export function VoyageBar({ trip, step, run, onLeave }: { trip: Trip; step: Voya
     said.current = String(step.index);
     announce(t(last ? "Son durak, {name}" : "Sıradaki durak, {name}", { name: step.next }), getLang());
   }, [step, sound]);
+
+  // Ortam sesi kendi paketinde iner; ses kapalıysa hiç inmez.
+  const ambience = useRef<Ambience | null>(null);
+  const on = leg.kind !== "ride" ? "walk" : SOUNDS[lineOf(leg.line).mode] ?? "road";
+  useEffect(() => {
+    if (!sound) return;
+    let gone = false;
+    import("../alive/ambience").then(({ Ambience }) => {
+      if (gone) return;
+      ambience.current = new Ambience();
+      ambience.current.set({ on, night: isNight(), paused });
+    });
+    return () => {
+      gone = true;
+      ambience.current?.stop();
+      ambience.current = null;
+    };
+  }, [sound]);
+  useEffect(() => ambience.current?.set({ on, night: isNight(), paused }), [on, paused]);
 
   // Planda ara durak adları yok; nerede ineceğin yazar.
   const [small, big] = riding
@@ -185,11 +209,9 @@ export function VoyageBar({ trip, step, run, onLeave }: { trip: Trip; step: Voya
         <button type="button" data-camera={step.camera} title={t(CAMERA[step.camera])} aria-label={`${t("Kamera")}: ${t(CAMERA[step.camera])}`} onClick={() => run?.turnCamera()}>
           <Icon name="camera" />
         </button>
-        {trip.kind === "ride" && (
-          <button type="button" aria-pressed={sound} aria-label={t("Durak anonsu")} title={t("Durak anonsu")} onClick={() => alive.set({ sound: !sound })}>
-            <Icon name={sound ? "sound" : "mute"} />
-          </button>
-        )}
+        <button type="button" aria-pressed={sound} aria-label={t("Ses")} title={t("Ses")} onClick={() => alive.set({ sound: !sound })}>
+          <Icon name={sound ? "sound" : "mute"} />
+        </button>
       </div>
     </section>
     </>
