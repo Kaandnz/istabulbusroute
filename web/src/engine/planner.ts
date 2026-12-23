@@ -7,6 +7,7 @@
  * erken vardığı yolculuklar atılır.
  */
 import type { Group, LatLon, Service } from "../types.ts";
+import { DELIGHT, Scenery } from "./scenic.ts";
 import { type City, lowerBound, meters, type Route, WALK_DETOUR, WALK_SPEED, walkSeconds } from "./city.ts";
 
 /** Bundan az hat bulunursa daha uzağa bakılır. */
@@ -27,7 +28,7 @@ const REACH_BOARDINGS = 3;
 const AROUND_RADII = [500, 800, 1200, 2500];
 const AROUND_ENOUGH = 6;
 
-export type Prefer = "fast" | "walk" | "few";
+export type Prefer = "fast" | "walk" | "few" | "scenic";
 /** Yolcunun tercihi. Süreler saniye, uzaklıklar metre. */
 interface Prefs {
   /** Yürümek, araçta oturmaktan bu kadar zahmetli sayılır. */
@@ -45,6 +46,7 @@ export const PREFS: Record<Prefer, Prefs> = {
   fast: { walkWeight: 1.6, walkExtra: 0, worth: 300, radii: [450, 800, 1200], transferRadius: 350 },
   walk: { walkWeight: 4, walkExtra: 2, worth: 300, radii: [300, 500, 800], transferRadius: 250 },
   few: { walkWeight: 1.6, walkExtra: 0, worth: 900, radii: [450, 800, 1200], transferRadius: 350 },
+  scenic: { walkWeight: 1.3, walkExtra: 0, worth: 240, radii: [600, 900, 1200], transferRadius: 400 },
 };
 
 /** Güzergâh, biniş ve iniş durağının sırası. */
@@ -66,6 +68,8 @@ interface Query {
   prefs: Prefs;
   /** Kullanılamayan duraklar (asansörsüz istasyon). */
   blocked: ReadonlySet<number>;
+  /** Karşılaştırmada kullanılan süre; manzaralı aramada gerçeğinden kısa. */
+  time: (r: Route) => ArrayLike<number>;
 }
 const effort = (q: Query, distance: number) => q.prefs.walkWeight * walkSeconds(distance);
 const NOTHING: ReadonlySet<number> = new Set();
@@ -89,8 +93,10 @@ interface Trip {
 
 export class Planner {
   private readonly city: City;
+  private readonly scenery: Scenery;
   constructor(city: City) {
     this.city = city;
+    this.scenery = new Scenery(city);
   }
 
   /** Ortalama bekleme. Zahmete katılmazsa seyrek ama kısa hat, sık geçeni listeden iter. */
@@ -123,7 +129,7 @@ export class Planner {
   plan(request: PlanRequest) {
     this.city.forget();
     const prefs = PREFS[request.prefer];
-    const q: Query = { service: request.service, groups: request.groups, prefs, blocked: request.stepfree ? this.city.noLift : NOTHING };
+    const q: Query = { service: request.service, groups: request.groups, prefs, blocked: request.stepfree ? this.city.noLift : NOTHING, time: request.prefer === "scenic" ? (r) => this.scenery.time(r) : (r) => r.time };
     const far = PREFS.fast.radii;
     let result = this.search(request.from, request.to, q, prefs.radii);
     // Az yürüme istendi ama yakında hiçbir şey yok: hiç göstermemektense uzağa bak.
@@ -146,7 +152,7 @@ export class Planner {
       // Aktarma, aktarmasızdan hızlı olmak zorunda: ondan uzun sürecekler hiç hesaplanmaz.
       let cap = Infinity;
       for (const { r, i, j } of direct)
-        cap = Math.min(cap, effort(q, nearA.get(r.stops[i])! + nearB.get(r.stops[j])!) + r.time[j] - r.time[i] + this.wait(r.id, q.service));
+        cap = Math.min(cap, effort(q, nearA.get(r.stops[i])! + nearB.get(r.stops[j])!) + q.time(r)[j] - q.time(r)[i] + this.wait(r.id, q.service));
       chains.push(...this.transfers(nearA, nearB, q, cap));
     }
 
@@ -154,7 +160,8 @@ export class Planner {
     const boards = new Map<number, Board>();
     const walks = chains.map((chain) => this.walks(chain, nearA, nearB));
     chains.forEach((chain, n) => this.ride(chain, walks[n], n, q.service, boards, trips));
-    const kept = this.worthwhile(trips, chains, walks, q.prefs);
+    const views = chains.map((chain) => chain.reduce((sum, { r, i, j }) => sum + this.scenery.seconds(r, i, j), 0));
+    const kept = this.worthwhile(trips, chains, walks, q.prefs, q.prefs === PREFS.scenic ? views : null);
 
     const index = new Map<number, number>();
     for (const t of kept) if (!index.has(t.chain)) index.set(t.chain, index.size);
@@ -162,7 +169,7 @@ export class Planner {
     const shapes: Record<number, [number, number, number][]> = {};
     for (const n of used) for (const { r } of chains[n]) shapes[r.id] ??= city.shape(r.id);
     return {
-      options: used.map((n) => this.describe(chains[n], walks[n])),
+      options: used.map((n) => ({ ...this.describe(chains[n], walks[n]), scenic: Math.round(views[n]) })),
       journeys: kept.map((t) => ({ option: index.get(t.chain)!, times: t.times })),
       shapes,
       // Bugün yok ama başka gün var mı: kullanıcıya gün değiştirmesini söylemek için.
@@ -179,11 +186,12 @@ export class Planner {
       const alightings = fromB.get(id);
       if (!alightings) continue;
       const r = this.city.routes[id];
+      const time = q.time(r);
       let [best, walk, i, j] = [Infinity, 0, -1, -1];
       for (const [s, walkA] of boardings)
         for (const [e, walkB] of alightings) {
           if (e <= s) continue;
-          const cost = r.time[e] - r.time[s] + effort(q, walkA + walkB);
+          const cost = time[e] - time[s] + effort(q, walkA + walkB);
           if (cost < best) [best, walk, i, j] = [cost, walkA + walkB, s, e];
         }
       // Yürüyüşü yolculuktan uzun olan veya ters yöne dolanan seçenek işe yaramaz.
@@ -197,13 +205,14 @@ export class Planner {
     const ways: Ways = new Map();
     for (const [id, hits] of this.calls(near, q)) {
       const r = this.city.routes[id];
+      const time = q.time(r);
       const pause = this.wait(id, q.service);
       let [best, board] = [Infinity, -1];
       for (let seq = 0; seq < r.stops.length; seq++) {
-        if (board >= 0 && !q.blocked.has(r.stops[seq])) push(ways, r.stops[seq], { cost: best + r.time[seq], r, i: board, j: seq });
+        if (board >= 0 && !q.blocked.has(r.stops[seq])) push(ways, r.stops[seq], { cost: best + time[seq], r, i: board, j: seq });
         const walk = hits.get(seq);
         if (walk === undefined) continue;
-        const value = effort(q, walk) + pause - r.time[seq];
+        const value = effort(q, walk) + pause - time[seq];
         if (value < best) [best, board] = [value, seq];
       }
     }
@@ -215,13 +224,14 @@ export class Planner {
     const ways: Ways = new Map();
     for (const [id, hits] of this.calls(near, q)) {
       const r = this.city.routes[id];
+      const time = q.time(r);
       const pause = this.wait(id, q.service);
       let [best, alight] = [Infinity, -1];
       for (let seq = r.stops.length - 1; seq >= 0; seq--) {
-        if (alight >= 0 && !q.blocked.has(r.stops[seq])) push(ways, r.stops[seq], { cost: best - r.time[seq], r, i: seq, j: alight });
+        if (alight >= 0 && !q.blocked.has(r.stops[seq])) push(ways, r.stops[seq], { cost: best - time[seq], r, i: seq, j: alight });
         const walk = hits.get(seq);
         if (walk === undefined) continue;
-        const value = effort(q, walk) + pause + r.time[seq];
+        const value = effort(q, walk) + pause + time[seq];
         if (value < best) [best, alight] = [value, seq];
       }
     }
@@ -312,10 +322,11 @@ export class Planner {
     let best = bestPair;
     for (const r of city.routes) {
       if (!arrives[r.id] || !departs[r.id] || !q.groups.has(r.group) || !city.trips(r.id, q.service).start.length) continue;
+      const time = q.time(r);
       const pause = this.wait(r.id, q.service);
       let [value, board, total, i, j] = [Infinity, -1, Infinity, 0, 0];
       for (let seq = 0; seq < r.stops.length; seq++) {
-        const [stop, t] = [r.stops[seq], r.time[seq]];
+        const [stop, t] = [r.stops[seq], time[seq]];
         const onward = board >= 0 ? go.get(stop) : undefined;
         if (onward) {
           const cost = value + t + onward[0].cost;
@@ -335,7 +346,7 @@ export class Planner {
     const limit = Math.min(best + Math.max(SLACK, 0.5 * best), cap);
     const chains: Costed[] = [];
     for (const { r, i, j } of found) {
-      const ride = r.time[j] - r.time[i] + this.wait(r.id, q.service);
+      const ride = q.time(r)[j] - q.time(r)[i] + this.wait(r.id, q.service);
       for (const a of come.get(r.stops[i])!)
         for (const c of go.get(r.stops[j])!) {
           const cost = a.cost + ride + c.cost;
@@ -404,11 +415,11 @@ export class Planner {
   }
 
   /** Aktarmasızların hepsi kalır; her aktarma ancak yeterince zaman kazandırıyorsa kalır. */
-  private worthwhile(trips: Trip[], chains: Chain[], walks: number[][], prefs: Prefs): Trip[] {
+  private worthwhile(trips: Trip[], chains: Chain[], walks: number[][], prefs: Prefs, views: number[] | null): Trip[] {
     const walked = walks.map((w) => w.reduce((a, b) => a + b, 0));
     // Geç çıkandan erkene doğru: sonradan çıkıp daha erken varan varsa bekleyen kazanır.
     const leaves = Float64Array.from(trips, (t) => t.leave);
-    const arrives = Float64Array.from(trips, (t) => t.arrive + prefs.walkExtra * walked[t.chain]);
+    const arrives = Float64Array.from(trips, (t) => t.arrive + prefs.walkExtra * walked[t.chain] - (views ? views[t.chain] * DELIGHT : 0));
     const order = Uint32Array.from(trips.keys());
     order.sort((x, y) => leaves[y] - leaves[x] || arrives[x] - arrives[y] || trips[x].times.length - trips[y].times.length || x - y);
     // Araç sayısına göre en erken varış.

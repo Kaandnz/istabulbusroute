@@ -18,8 +18,10 @@ const M_LAT = 110_996;
 const M_LON = 83_950;
 
 export interface ReachField {
-  /** Hücre başına saniye; ulaşılamayan yer Infinity. */
+  /** Hücre başına saniye; ulaşılamayan yer Infinity. Birkaç kişi varsa en geç varanınki. */
   seconds: Float32Array;
+  /** Birkaç kişi varsa: en az birinin vardığı yerler. */
+  any?: Float32Array;
   width: number;
   height: number;
   west: number;
@@ -65,6 +67,34 @@ export function reachField(at: LatLon, stops: [StopInfo, number][]): ReachField 
   return { seconds, width, height, west, south, east, north };
 }
 
+/** Kişilerin alanlarını tek haritada birleştirir: herkesin vardığı yer parlar, gerisi soluk kalır. */
+export function meetField(fields: ReachField[]): ReachField {
+  if (fields.length === 1) return fields[0];
+  const west = Math.min(...fields.map((f) => f.west));
+  const east = Math.max(...fields.map((f) => f.east));
+  const south = Math.min(...fields.map((f) => f.south));
+  const north = Math.max(...fields.map((f) => f.north));
+  const width = Math.ceil(((east - west) * M_LON) / CELL);
+  const height = Math.ceil(((north - south) * M_LAT) / CELL);
+  const seconds = new Float32Array(width * height);
+  const any = new Float32Array(width * height);
+  for (let j = 0; j < height; j++) {
+    const lat = north - ((j + 0.5) * CELL) / M_LAT;
+    for (let i = 0; i < width; i++) {
+      const at = { lat, lon: west + ((i + 0.5) * CELL) / M_LON };
+      let [late, early] = [0, Infinity];
+      for (const f of fields) {
+        const t = secondsAt(f, at);
+        late = Math.max(late, t);
+        early = Math.min(early, t);
+      }
+      seconds[j * width + i] = late;
+      any[j * width + i] = early;
+    }
+  }
+  return { seconds, any, width, height, west, south, east, north };
+}
+
 export function secondsAt(field: ReachField, at: LatLon): number {
   const i = Math.floor(((at.lon - field.west) * M_LON) / CELL);
   const j = Math.floor(((field.north - at.lat) * M_LAT) / CELL);
@@ -83,7 +113,11 @@ export function paintReach(field: ReachField, night: boolean): string {
   const band = (t: number) => (t <= LIMIT ? Math.min(3, Math.floor((t - 0.001) / 900)) : -1);
   for (let k = 0; k < field.seconds.length; k++) {
     const b = band(Math.max(1, field.seconds[k]));
-    if (b < 0) continue;
+    if (b < 0) {
+      // Yalnız birinin vardığı yer, kesişimin yanında gölge gibi.
+      if (field.any && field.any[k] <= LIMIT) image.data.set([...colors[night ? 3 : 2], night ? 92 : 78], k * 4);
+      continue;
+    }
     const right = (k + 1) % field.width ? band(field.seconds[k + 1]) : b;
     const below = k + field.width < field.seconds.length ? band(field.seconds[k + field.width]) : b;
     const edge = right !== b || below !== b;

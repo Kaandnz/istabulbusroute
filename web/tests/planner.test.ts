@@ -200,3 +200,23 @@ describe("yerler", { skip }, () => {
     assert.deepEqual(stops.map((s) => s.walk), stops.map((s) => s.walk).sort((a, b) => a - b));
   });
 });
+
+describe("manzaralı yol", { skip }, () => {
+  const door = (p: Plan, j: Plan["journeys"][number]) => [j.times[0] - walks(p, j)[0].seconds, j.times.at(-1)! + walks(p, j).at(-1)!.seconds];
+  const at18 = (p: Plan) => p.journeys.filter((j) => door(p, j)[0] >= 18 * 3600 && door(p, j)[0] < 19 * 3600);
+  const fast = data && plan(KADIKOY, TAKSIM);
+  const scenic = data && plan(KADIKOY, TAKSIM, { prefer: "scenic" });
+
+  it("Kadıköy'den Taksim'e vapuru öne çıkarır", () => {
+    const share = (p: Plan) => at18(p).filter((j) => legs(p, j).some((l) => l.line.startsWith("vapur:"))).length / at18(p).length;
+    assert.ok(share(scenic) > 0.5 && share(scenic) > share(fast), `${share(fast)} → ${share(scenic)}`);
+  });
+  it("en hızlıdan makul ölçüde uzun sürer", () => {
+    const best = (p: Plan) => Math.min(...at18(p).map((j) => door(p, j)[1] - door(p, j)[0]));
+    assert.ok(best(scenic) - best(fast) < 20 * 60, String((best(scenic) - best(fast)) / 60));
+  });
+  it("manzarada geçen süreyi söyler, tünelde saymaz", () => {
+    for (const o of scenic.options) if (o.legs.every((l) => l.line.startsWith("tren:") || l.line.startsWith("metro:M"))) assert.equal(o.scenic, 0);
+    assert.ok(scenic.options.some((o) => o.scenic > 900));
+  });
+});

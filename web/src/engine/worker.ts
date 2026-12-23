@@ -6,6 +6,7 @@
 import type { Group, LatLon, Service } from "../types.ts";
 import { City, type RawIndex } from "./city.ts";
 import { lineDetail, stopDetail } from "./detail.ts";
+import { type ErrandKind, type ErrandWalk, findErrand } from "./errand.ts";
 import { readFile } from "./files.ts";
 import { nearby } from "./nearby.ts";
 import { parseNetwork } from "./network.ts";
@@ -63,6 +64,12 @@ const answers = {
     (await planner()).planner.plan({ from, to, service, groups: new Set(groups), prefer, stepfree }),
   reach: async (at: LatLon, when: number, service: Service, groups: Group[], stepfree: boolean) =>
     (await planner()).planner.reach(at, when, service, new Set(groups), stepfree),
+  errand: async (kind: ErrandKind, legs: ErrandWalk[], stepfree: boolean) => {
+    const [v, s] = [await venues(), await streets()];
+    // Kargo şubeleri de "postane" türünde; mektup atacak kişi PTT arar.
+    const fits = (name: string) => kind !== "postane" || /ptt|posta/i.test(name);
+    return findErrand(s, (near) => v.search(kind, near, 12).filter((p) => p.kind === kind && fits(p.name)), legs, stepfree);
+  },
   nearby: async (at: LatLon, service: Service, now: number) => {
     const { planner: p, city } = await planner();
     return nearby(p, city, at, service, now);
