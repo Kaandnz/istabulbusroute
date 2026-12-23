@@ -1,0 +1,170 @@
+/* Yoldayım: tek bakışta okunan dev yazı. */
+.guide {
+  position: fixed;
+  z-index: 12;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  gap: 14px;
+  padding: 20px 20px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  border-radius: 26px 26px 0 0;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 -12px 44px #0000004d;
+  animation: guide-in 0.5s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  transition: background-color 0.4s;
+}
+@keyframes guide-in {
+  from {
+    translate: 0 60px;
+    opacity: 0;
+  }
+}
+[data-layout="wide"] .guide {
+  left: 24px;
+  right: auto;
+  bottom: 24px;
+  width: 420px;
+  border-radius: 26px;
+}
+[data-layout="side"] .guide {
+  right: auto;
+  top: 0;
+  width: min(46vw, 400px);
+  border-radius: 0 22px 22px 0;
+  align-content: center;
+}
+.guide-main {
+  display: grid;
+  gap: 4px;
+}
+.guide-small {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 600 18px/1.25 var(--narrow);
+  color: var(--soft);
+}
+.guide h1 {
+  margin: 4px 0 2px;
+  font: 600 clamp(38px, 11.5vw, 54px)/1.02 var(--narrow);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  animation: guide-word 0.4s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes guide-word {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+.guide-sub {
+  font-size: 19px;
+  line-height: 1.3;
+}
+.guide-sub em {
+  display: block;
+  font-style: normal;
+  font-size: 14px;
+  color: var(--soft);
+}
+/* İnme vakti: bütün kutu renk değiştirir, telefona bakmadan da fark edilir. */
+.guide[data-soon] {
+  background: #ffbf2e;
+  color: #1d1300;
+}
+.guide[data-soon] :is(.guide-small, .guide-sub em, footer p) {
+  color: #4b3500;
+}
+.guide-note {
+  display: flex;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--alert);
+  color: var(--alert-ink);
+  font-weight: 500;
+}
+.guide-note .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.guide-once {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--sunken);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.guide-once button {
+  flex: none;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--panel);
+  font-weight: 600;
+}
+.guide-strip {
+  display: flex;
+  gap: 5px;
+}
+.guide-strip li {
+  flex: 1 0 14px;
+  height: 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  overflow: hidden;
+}
+.guide-strip li[data-kind="walk"] {
+  background: radial-gradient(circle, color-mix(in srgb, currentColor 30%, transparent) 2.5px, transparent 3px) 0 50% / 9px 7px;
+}
+.guide-strip li[data-state="done"] {
+  background: var(--bus);
+}
+.guide-strip li[data-state="now"] {
+  background: color-mix(in srgb, var(--bus) 55%, transparent);
+  animation: guide-now 1.6s ease-in-out infinite alternate;
+}
+.guide[data-soon] .guide-strip li:is([data-state="done"], [data-state="now"]) {
+  background: #1d1300;
+}
+@keyframes guide-now {
+  to {
+    opacity: 0.55;
+  }
+}
+.guide footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.guide footer p {
+  font-size: 14px;
+  color: var(--soft);
+}
+.guide footer button {
+  flex: none;
+  min-width: 92px;
+  height: 46px;
+  padding: 0 18px;
+  border-radius: 13px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-weight: 600;
+}
+.guide footer button.primary {
+  flex: 1;
+  background: var(--bus);
+  color: var(--on-bus);
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide,
+  .guide * {
+    animation: none !important;
+  }
+}

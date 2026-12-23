@@ -20,6 +20,29 @@ function chime() {
   });
 }
 
+/** İnme uyarısı: ortam sesinin üstünde duyulsun diye tiz ve üç vuruş; `now` şimdi inilecekse. */
+export function alarm(now: boolean) {
+  const audio = context();
+  void audio.resume();
+  const notes = now ? [880, 1174.7, 880, 1174.7, 1568] : [784, 1046.5, 1318.5];
+  notes.forEach((frequency, i) => {
+    const at = audio.currentTime + i * (now ? 0.16 : 0.2);
+    const volume = audio.createGain();
+    volume.gain.setValueAtTime(0, at);
+    volume.gain.linearRampToValueAtTime(0.42, at + 0.012);
+    volume.gain.exponentialRampToValueAtTime(0.001, at + 0.42);
+    volume.connect(audio.destination);
+    for (const [type, ratio] of [["triangle", 1], ["sine", 2]] as const) {
+      const tone = audio.createOscillator();
+      tone.type = type;
+      tone.frequency.value = frequency * ratio;
+      tone.connect(volume);
+      tone.start(at);
+      tone.stop(at + 0.45);
+    }
+  });
+}
+
 /** Kart okuyucunun kısa sesi. */
 export const chimeOnce = () => chime();
 

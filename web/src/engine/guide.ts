@@ -263,6 +263,37 @@ export class Guide {
     return ride.stops.filter((s) => track.metresAt(s.frac) > this.gone + 25).length;
   }
 
+  /** Haritada gösterilecek yer: araçta hattın üstü, yürürken konum. Hiç bilinmiyorsa null. */
+  where(): LatLon | null {
+    const track = this.tracks[this.at];
+    if (!track) return this.fix;
+    const f = track.fracAt(this.gone);
+    const i = Math.max(1, track.points.findIndex((p) => p[2] >= f));
+    const [a, b] = [track.points[i - 1], track.points[i] ?? track.points[track.points.length - 1]];
+    const k = b[2] > a[2] ? (f - a[2]) / (b[2] - a[2]) : 0;
+    return { lon: a[0] + (b[0] - a[0]) * k, lat: a[1] + (b[1] - a[1]) * k };
+  }
+
+  /** Gidilen yön, kuzeyden saat yönünde derece. */
+  heading(): number | null {
+    const here = this.where();
+    if (!here) return null;
+    const track = this.tracks[this.at];
+    let goal: LatLon;
+    if (track) {
+      const f = track.fracAt(Math.min(track.long, this.gone + 120));
+      const p = track.points.find((x) => x[2] >= f) ?? track.points[track.points.length - 1];
+      goal = { lon: p[0], lat: p[1] };
+    } else {
+      const { path, goal: end } = this.parts[this.at] as WalkPart;
+      const at = along(path, here);
+      const p = at.off < 80 ? path[Math.min(path.length - 1, at.index + 1)] : null;
+      goal = p ? { lon: p[0], lat: p[1] } : end;
+    }
+    const [dx, dy] = [(goal.lon - here.lon) * 84_000, (goal.lat - here.lat) * 111_000];
+    return Math.hypot(dx, dy) < 4 ? null : ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+  }
+
   view(): GuideView {
     const part = this.parts[this.at];
     const guessed = this.lost;

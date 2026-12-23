@@ -68,6 +68,9 @@ class Clock {
     this.emit();
   }
 
+  /** İstanbul'da şu an, günün saniyesi; haritada gezilen saatten bağımsız. */
+  real = () => istanbulNow().seconds;
+
   /** Bugünün tarifesi, seçilen günden bağımsız. */
   today = () => istanbulNow().service;
 
