@@ -55,7 +55,7 @@ export function href(route: Route): string {
     case "game":
       return "#/oyun";
     case "explore":
-      return route.trail ? `#/gezi/${route.trail}` : "#/gezi";
+      return route.trail ? `#/gezi/${encodeURIComponent(route.trail)}` : "#/gezi";
     case "plan":
       return `#/yol/${text(route.from)}/${text(route.to)}${route.shared ? `/${encodeURIComponent(route.shared)}` : ""}`;
     default:

@@ -1,13 +1,17 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { type Landmark, placeIdOf } from "../alive/places";
-import { KIND_NAMES, metres, say, type Sight, type SightKind, SIGHTS, sightOf, spotOf, stroll, type Trail, TRAILS } from "../alive/sights";
+import { KIND_NAMES, metres, OWN, say, type Sight, type SightKind, SIGHTS, sightOf, spotOf, stroll, type Trail, TRAILS } from "../alive/sights";
 import { alive, useAlive } from "../alive/state";
 import { distance } from "../format";
 import { t, useLang } from "../i18n";
-import { headTo } from "../me";
-import { href } from "../route";
+import { headTo, me } from "../me";
+import { go, href } from "../route";
+import { inOrder } from "../engine/tour";
+import { MOST, picks, usePicks } from "../tour/picks";
 import { SkyHead } from "./SkyHead";
 import { Icon } from "./ui";
+
+const Day = lazy(() => import("../tour/Day").then((m) => ({ default: m.Day })));
 
 const useNight = () => {
   const [night, setNight] = useState(document.documentElement.dataset.light === "night");
@@ -110,9 +114,17 @@ function Passport() {
   );
 }
 
+/** Seçilenleri yol üstünde sıralayıp günü açar. */
+const build = (ids: string[]) => {
+  const ordered = inOrder(ids.map((id) => ({ ...at(spotOf(id)), id })), me.get().at);
+  go({ view: "explore", trail: OWN + ordered.map((p) => p.id).join("+") });
+};
+
 /** "Gezi" sekmesi: rotalar ve bütün yerler. */
 export function ExplorePanel() {
   useLang();
+  const chosen = usePicks();
+  const [picking, setPicking] = useState(false);
   const [kind, setKind] = useState<SightKind | null>(null);
   const shown = kind ? SIGHTS.filter((s) => s.kind === kind) : SIGHTS;
   return (
@@ -122,6 +134,21 @@ export function ExplorePanel() {
       </SkyHead>
       <section>
         <h2>{t("Hazır rotalar")}</h2>
+        <button
+          type="button"
+          className="own-tour"
+          aria-pressed={picking}
+          onClick={(e) => {
+            setPicking(!picking);
+            if (!picking) e.currentTarget.closest(".scroll")?.querySelector(".sights")?.scrollIntoView({ block: "start", behavior: "smooth" });
+          }}
+        >
+          <Icon name="plus" />
+          <span>
+            {t("Kendi gezini kur")}
+            <small>{t("Yerleri seç; sıraya dizelim, yolunu bağlayalım, güne sığıyor mu söyleyelim")}</small>
+          </span>
+        </button>
         <div className="shelf">
           {TRAILS.map((trail) => (
             <TrailCard key={trail.id} trail={trail} />
@@ -140,10 +167,33 @@ export function ExplorePanel() {
           ))}
         </div>
         <div className="sights">
-          {shown.map((s) => (
-            <SightCard key={s.id} sight={s} />
-          ))}
+          {shown.map((s) =>
+            picking ? (
+              <button key={s.id} type="button" className="sight" data-kind={s.kind} data-pick aria-pressed={chosen.includes(s.id)} disabled={!chosen.includes(s.id) && chosen.length >= MOST} onClick={() => picks.toggle(s.id)}>
+                <span className="sight-view">
+                  <Miniature id={s.id} />
+                  <i className="pick">{chosen.includes(s.id) ? chosen.indexOf(s.id) + 1 : "+"}</i>
+                </span>
+                <b>{t(spotOf(s.id).name)}</b>
+                <small>{`${t(spotOf(s.id).district)}, ${hours(s.minutes)}`}</small>
+              </button>
+            ) : (
+              <SightCard key={s.id} sight={s} />
+            ),
+          )}
         </div>
+        {picking && (
+          <div className="pick-bar">
+            <button type="button" className="primary" disabled={chosen.length < 2} onClick={() => build(chosen)}>
+              {chosen.length < 2 ? t("En az iki yer seç") : t("{n} yeri sıraya diz", { n: chosen.length })}
+            </button>
+            {chosen.length > 0 && (
+              <button type="button" onClick={() => picks.set([])}>
+                {t("Temizle")}
+              </button>
+            )}
+          </div>
+        )}
       </section>
       <p className="hint">{t("Süreler yaklaşıktır. Bilet ve açılış saati için yerin kendi sayfasına bak; camiler namaz vaktinde ziyarete kapanır.")}</p>
     </div>
@@ -185,6 +235,11 @@ export function TrailPanel({ trail, onFly }: { trail: Trail; onFly: () => void }
           {t("Rotayı havadan izle")}
         </button>
       </header>
+      {trail.id.startsWith(OWN) ? (
+        <Suspense fallback={<p className="hint pad">{t("Gün hesaplanıyor…")}</p>}>
+          <Day ids={trail.stops} />
+        </Suspense>
+      ) : (
       <ol className="trail" style={tint(trail)}>
         {trail.stops.map((id, i) => {
           const spot = spotOf(id);
@@ -215,6 +270,7 @@ export function TrailPanel({ trail, onFly }: { trail: Trail; onFly: () => void }
           );
         })}
       </ol>
+      )}
     </div>
   );
 }

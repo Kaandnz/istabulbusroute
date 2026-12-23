@@ -4101,3 +4101,186 @@ button.primary.wide .icon {
 :root:has(.arrived[data-filming]) :is(.panel, .map-tools, .clock-pill, .mascot, .dock) {
   opacity: 0;
 }
+
+/* --- Kendi gezini kur --- */
+.own-tour {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: calc(100% - 40px);
+  margin: 0 20px 14px;
+  padding: 13px 16px;
+  border: 1.5px dashed var(--line);
+  border-radius: 16px;
+  font: 600 18px/1.2 var(--narrow);
+  text-align: left;
+}
+.own-tour[aria-pressed="true"] {
+  border-style: solid;
+  border-color: var(--bus);
+}
+.own-tour .icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--bus);
+}
+.own-tour small {
+  display: block;
+  margin-top: 3px;
+  font: 400 13.5px/1.35 var(--sans);
+  color: var(--soft);
+}
+.sight[data-pick] {
+  position: relative;
+  font: inherit;
+  text-align: left;
+}
+.sight[data-pick]:disabled {
+  opacity: 0.45;
+}
+.pick {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--panel);
+  color: var(--ink);
+  font: 600 17px/1 var(--narrow);
+  box-shadow: 0 1px 6px #0000004d;
+}
+.sight[aria-pressed="true"] .pick {
+  background: var(--bus);
+  color: var(--on-bus);
+}
+.sight[aria-pressed="true"] .sight-view {
+  outline: 2.5px solid var(--bus);
+  outline-offset: 2px;
+}
+.sight-view {
+  position: relative;
+}
+.pick-bar {
+  position: sticky;
+  z-index: 3;
+  bottom: 10px;
+  display: flex;
+  gap: 8px;
+  margin: 14px 20px 0;
+}
+.pick-bar button {
+  height: 52px;
+  padding: 0 18px;
+  border-radius: 15px;
+  background: var(--panel);
+  box-shadow: 0 6px 22px #0000004d;
+  font-weight: 600;
+}
+.pick-bar .primary {
+  flex: 1;
+  background: var(--bus);
+  color: var(--on-bus);
+}
+.pick-bar .primary:disabled {
+  background: var(--sunken);
+  color: var(--soft);
+}
+.day {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 8px;
+}
+.day-warn,
+.day-ok {
+  display: flex;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  background: var(--alert);
+  color: var(--alert-ink);
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+.day-ok {
+  background: #2e8b5726;
+  color: var(--ink);
+  font-weight: 600;
+}
+.day-warn .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.day-stop {
+  display: grid;
+  grid-template-columns: 46px 54px 1fr 40px;
+  align-items: center;
+  gap: 10px;
+}
+.day-stop time {
+  font: 600 17px/1 var(--narrow);
+}
+.day-stop .miniature {
+  position: relative;
+  width: 54px;
+  height: 54px;
+}
+.day-stop b {
+  display: block;
+  font: 600 17px/1.2 var(--narrow);
+}
+.day-stop small {
+  color: var(--soft);
+}
+.day-stop em {
+  margin-left: 8px;
+  font-style: normal;
+  font-weight: 600;
+  color: #c2410c;
+}
+[data-light="night"] .day-stop em {
+  color: #ffab6b;
+}
+.day-stop button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--soft);
+}
+.day-stop button .icon {
+  width: 18px;
+  height: 18px;
+}
+.day-list li[data-late] .day-stop {
+  opacity: 0.55;
+}
+.day-hop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  margin-left: 22px;
+  padding-left: 34px;
+  border-left: 2px dotted var(--line);
+  font-size: 14px;
+  color: var(--soft);
+}
+.day .primary.wide {
+  width: 100%;
+  margin: 4px 0 0;
+}
+.day-sources {
+  font-size: 13.5px;
+  color: var(--soft);
+}
+.day-sources a {
+  text-decoration: underline;
+}
+.day-sources li {
+  padding: 3px 0;
+}

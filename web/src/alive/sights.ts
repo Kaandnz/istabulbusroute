@@ -116,7 +116,20 @@ export const TRAILS: Trail[] = [
 const byId = new Map(LANDMARKS.map((l) => [l.id, l]));
 export const spotOf = (id: string): Landmark => byId.get(id)!;
 export const sightOf = (id: string) => SIGHTS.find((s) => s.id === id);
-export const trailOf = (id: string) => TRAILS.find((t) => t.id === id);
+/** `kendi:ayasofya+topkapi`: kullanıcının kurduğu gezi; hazır rota gibi haritada görünür ve bağlantıyla paylaşılır. */
+export const OWN = "kendi:";
+const own = new Map<string, Trail>();
+export function trailOf(id: string): Trail | undefined {
+  if (!id.startsWith(OWN)) return TRAILS.find((t) => t.id === id);
+  let made = own.get(id);
+  if (!made) {
+    const stops = id.slice(OWN.length).split(/[+ ]/).filter((x) => sightOf(x));
+    if (!stops.length) return undefined;
+    made = { id, tr: "Kendi gezin", en: "Your own tour", about: { tr: "Sıraya dizildi, aralar toplu taşımayla bağlandı", en: "Put in order and linked by public transport" }, stops, color: ["#7c5fd0", "#c4557a"] };
+    own.set(id, made);
+  }
+  return made;
+}
 export const say = (x: { tr: string; en: string }) => (getLang() === "en" ? x.en : x.tr);
 
 /** Kuş uçuşu metre; yürüyüş için yol payı eklenir. */
