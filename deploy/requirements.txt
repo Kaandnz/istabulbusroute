@@ -1,0 +1,4 @@
+firebase-functions
+fastapi
+numpy
+a2wsgi

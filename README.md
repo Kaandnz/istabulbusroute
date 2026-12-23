@@ -248,6 +248,22 @@ Sunucu açıkken günde bir kez kaynakların değişip değişmediğine bakar. D
 
 </details>
 
+<details>
+<summary><b>İnternette yayınlamak (Firebase)</b></summary>
+
+Arayüz, hat dizini ve sefer dosyası Firebase Hosting'de; yol tarifi ve arama Cloud Functions'ta çalışır.
+
+```bash
+npm --prefix web run build
+.venv/bin/python deploy/hazirla.py                                    # deploy/out/ klasörünü kurar
+firebase emulators:start --only hosting,functions --project demo-ist  # önce burada dene: localhost:5055
+firebase deploy
+```
+
+Kendi projen için `.firebaserc` içindeki adı değiştir. Cloud Functions, projenin Blaze planında olmasını ister; `deploy/main.py` en çok üç kopyayla sınırlıdır. Veri, yayını yenileyince güncellenir. Paketlemek için bilgisayarda Python 3.13 gerekir.
+
+</details>
+
 ## Nasıl çalışıyor?
 
 ```mermaid
@@ -367,6 +383,7 @@ web/src/
   map/             harita, araçlar, yolculuk yönetmeni, video
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
+deploy/            Firebase paketi
 tests/             57 test
 docs/media/        bu sayfadaki görüntüler
 ```
