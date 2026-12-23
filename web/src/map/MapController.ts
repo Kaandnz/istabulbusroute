@@ -595,7 +595,8 @@ export class MapController {
         if (this.destroyed) return;
         const stage = new Stage();
         this.map.addLayer(stage, FIRST_LABEL);
-        const place = { water: ABOVE_WATER, routes: ANCHOR_ROUTES, walk: "scene-walk" };
+        // Deniz yaması kalıp tamponunu harcar; ardından gelen kesikli çizgi hiç çizilmiyordu. Bu yüzden yürüyüşten sonra gelir.
+        const place = { water: ABOVE_WATER, routes: ANCHOR_ROUTES, walk: "stops-mini" };
         for (const { layer, before } of stage.passes) this.map.addLayer(layer, place[before]);
         this.stage = stage;
       } catch (err) {
@@ -745,6 +746,10 @@ export class MapController {
           : (chosen?.legs ?? []).map((leg) => ({ path: cut(leg.shape, ...leg.frac), paint: paintOf(leg.line) }));
       for (const { path, paint } of routes) {
         for (let i = 1; i < path.length; i++) parts.push({ from: path[i - 1], to: path[i], color: night ? paint.night : paint.day, width: 0.95, alpha: 1 });
+      }
+      // Köprüden yürünen yol da tabliyenin üstünde görünsün.
+      for (const { path } of chosen?.walks ?? []) {
+        for (let i = 1; i < (path?.length ?? 0); i++) parts.push({ from: path![i - 1], to: path![i], color: night ? NIGHT.label : DAY.label, width: 0.4, alpha: 0.9 });
       }
     }
     stage.setRibbons(parts);
