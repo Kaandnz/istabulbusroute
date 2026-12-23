@@ -6,6 +6,7 @@ import type { Feature, FeatureCollection, LineString, Point } from "geojson";
 import {
   AttributionControl,
   type GeoJSONSource,
+  type ImageSource,
   LngLatBounds,
   Map as MapLibreMap,
   type MapMouseEvent,
@@ -14,8 +15,9 @@ import {
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { clock } from "../clock";
+import { clock, DAY_SECONDS } from "../clock";
 import { towardsText } from "../format";
+import { t as translate } from "../i18n";
 import { colorOf, groupColor, GROUPS, groupOfLine, inkOn, labelOf, lineOf } from "../lines";
 import { modes } from "../modes";
 import { DAY, NIGHT } from "../palette";
@@ -32,7 +34,9 @@ import {
   css,
   mixRgb,
 } from "./style";
+import { paintReach } from "./reach";
 import { daylight } from "./sun";
+import type { TrackPoint } from "../track";
 import { type Shape, vehicleAtlas } from "./vehicles";
 
 setWorkerUrl(workerUrl);
@@ -222,6 +226,15 @@ export class MapController {
   private tip: HTMLDivElement;
   private pointer: { x: number; y: number } | null = null;
 
+  /** "Yolculuğu izle": kameranın takip ettiği yol. */
+  private following: {
+    track: TrackPoint[];
+    at: number;
+    done: (finished: boolean) => void;
+    marker: Marker;
+    camera: { lon: number; lat: number; zoom: number; bearing: number };
+  } | null = null;
+
   private light = -1;
   private lightListeners = new Set<(k: number) => void>();
   private lastT = -1;
@@ -314,6 +327,8 @@ export class MapController {
       this.hideTip();
     });
     this.map.on("movestart", () => this.hideTip());
+    this.map.on("dragstart", () => this.unfollow());
+    this.map.on("wheel", () => this.unfollow());
     this.map.on("move", () => (this.dirty = true));
     this.map.on("click", (e) => this.click(e));
   }
@@ -376,6 +391,86 @@ export class MapController {
       duration: 700,
     });
     return tilted;
+  }
+
+  canvas(): HTMLCanvasElement {
+    return this.map.getCanvas();
+  }
+
+  /** Her kare çizildiğinde; tuval yalnızca bu sırada okunabilir. */
+  onRender(listener: () => void): () => void {
+    this.map.on("render", listener);
+    return () => this.map.off("render", listener);
+  }
+
+  /** Kamerayı yolculuk boyunca yürütür. `done(false)`: kullanıcı haritayı tutup bıraktırdı. */
+  follow(track: TrackPoint[], seconds: number, done: (finished: boolean) => void) {
+    this.unfollow();
+    const [first, last] = [track[0], track[track.length - 1]];
+    const element = document.createElement("div");
+    element.className = "map-rider";
+    const marker = new Marker({ element }).setLngLat([first.lon, first.lat]).addTo(this.map);
+    const center = this.map.getCenter();
+    this.following = {
+      track,
+      at: 0,
+      done,
+      marker,
+      camera: { lon: center.lng, lat: center.lat, zoom: this.map.getZoom(), bearing: this.map.getBearing() },
+    };
+    clock.seek(((first.t % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS);
+    clock.setRate(Math.max(10, (last.t - first.t) / seconds));
+  }
+
+  unfollow(finished = false) {
+    const f = this.following;
+    if (!f) return;
+    this.following = null;
+    f.marker.remove();
+    clock.setRate(1);
+    this.map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
+    f.done(finished);
+  }
+
+  private stepFollow() {
+    const f = this.following!;
+    const { track, camera } = f;
+    const [first, last] = [track[0], track[track.length - 1]];
+    const wrapped = clock.now() - first.t;
+    const t = first.t + (((wrapped % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS);
+    if (t >= last.t) {
+      this.unfollow(true);
+      return;
+    }
+    while (f.at < track.length - 2 && track[f.at + 1].t <= t) f.at++;
+    const place = (time: number, from: number) => {
+      let i = from;
+      while (i < track.length - 2 && track[i + 1].t <= time) i++;
+      const [a, b] = [track[i], track[i + 1]];
+      const r = b.t > a.t ? Math.min(1, (time - a.t) / (b.t - a.t)) : 1;
+      return { lon: a.lon + (b.lon - a.lon) * r, lat: a.lat + (b.lat - a.lat) * r, zoom: a.zoom + (b.zoom - a.zoom) * r };
+    };
+    const here = place(t, f.at);
+    // Kamera birkaç saniye ilerisine bakar; virajda savrulmaz.
+    const ahead = place(Math.min(last.t, t + clock.rate * 2.5), f.at);
+    const [dx, dy] = [(ahead.lon - here.lon) * 0.7547, ahead.lat - here.lat];
+    const ease = reducedMotion() ? 1 : 0.06;
+    if (Math.hypot(dx, dy) > 0.0002) {
+      const want = (Math.atan2(dx, dy) * 180) / Math.PI;
+      const turn = ((want - camera.bearing + 540) % 360) - 180;
+      camera.bearing += turn * ease * 0.6;
+    }
+    camera.lon += (here.lon - camera.lon) * ease * 2;
+    camera.lat += (here.lat - camera.lat) * ease * 2;
+    camera.zoom += (here.zoom - camera.zoom) * ease * 0.7;
+    f.marker.setLngLat([here.lon, here.lat]);
+    this.map.jumpTo({
+      center: [camera.lon, camera.lat],
+      zoom: camera.zoom,
+      bearing: camera.bearing,
+      pitch: Math.min(58, this.map.getPitch() + 1.2),
+      padding: this.padding,
+    });
   }
 
   recenter() {
@@ -778,6 +873,8 @@ export class MapController {
         return `stop:${scene.stop.id}`;
       case "place":
         return `place:${scene.place.id}`;
+      case "reach":
+        return `reach:${scene.at.lat},${scene.at.lon}:${scene.field ? 1 : 0}`;
       case "plan": {
         const p = (x: LatLon | null) => (x ? `${x.lat},${x.lon}` : "");
         const chosen = scene.options[scene.selected];
@@ -789,7 +886,36 @@ export class MapController {
     }
   }
 
+  /** Süre alanı suyun altına serilir: kıyıdaki halkalar denize taşmış görünmez. */
+  private paintField() {
+    const field = this.scene.kind === "reach" ? this.scene.field : null;
+    const { map } = this;
+    if (!field) {
+      if (map.getLayer("reach")) map.setLayoutProperty("reach", "visibility", "none");
+      return;
+    }
+    const url = paintReach(field, this.light < 0.5);
+    const corners: [Position, Position, Position, Position] = [
+      [field.west, field.north],
+      [field.east, field.north],
+      [field.east, field.south],
+      [field.west, field.south],
+    ];
+    const source = map.getSource("reach") as ImageSource | undefined;
+    if (source) source.updateImage({ url, coordinates: corners as never });
+    else {
+      map.addSource("reach", { type: "image", url, coordinates: corners as never });
+      map.addLayer(
+        { id: "reach", type: "raster", source: "reach", paint: { "raster-opacity": 0.94, "raster-fade-duration": 250 } },
+        "water",
+      );
+    }
+    map.setLayoutProperty("reach", "visibility", "visible");
+  }
+
   private applyScene(animate: boolean) {
+    if (this.scene.kind !== "plan") this.unfollow();
+    this.paintField();
     const { scene } = this;
     const key = this.keyOf(scene);
     const changed = key !== this.sceneKey;
@@ -819,15 +945,17 @@ export class MapController {
       const path = pattern.shape.map((p): Position => [p[0], p[1]]);
       if (first.id !== final.id) {
         const side = sideAwayFrom(path, false);
-        stops.push(stopFeature(first, paint, { end: true, tag: "Kalkış", side }));
+        stops.push(stopFeature(first, paint, { end: true, tag: translate("Kalkış"), side }));
       }
-      const tag = first.id === final.id ? "Ring" : "Son durak";
+      const tag = translate(first.id === final.id ? "Ring" : "Son durak");
       stops.push(stopFeature(final, paint, { end: true, tag, side: sideAwayFrom(path, true) }));
     } else if (scene.kind === "stop") {
       stops.push(stopFeature(scene.stop, paintOfKind(scene.stop.kind), { end: true }));
     } else if (scene.kind === "place") {
       for (const s of scene.stops) stops.push(stopFeature(s, paintOfKind(s.kind), { end: false }));
       this.addEnd("", scene.place);
+    } else if (scene.kind === "reach") {
+      this.addEnd("", scene.at);
     } else if (scene.kind === "plan") {
       const chosen = scene.options[scene.selected];
       // Çok seçenekte harita çizgiye boğulmasın: aynı güzergâh bir kez çizilir.
@@ -860,14 +988,14 @@ export class MapController {
         const final = alights[last];
         const firstSide = awayFrom(first, scene.from, sideAwayFrom(rides[0], false));
         const finalSide = awayFrom(final, scene.to, sideAwayFrom(rides[last], true));
-        stops.push(stopFeature(first, paints[0], { end: true, tag: "Bin", side: firstSide }));
-        stops.push(stopFeature(final, paints[last], { end: true, tag: "İn", side: finalSide }));
+        stops.push(stopFeature(first, paints[0], { end: true, tag: translate("Bin"), side: firstSide }));
+        stops.push(stopFeature(final, paints[last], { end: true, tag: translate("İn"), side: finalSide }));
         const walk = (a: LatLon, b: LatLon) =>
           lines.push(lineFeature([[a.lon, a.lat], [b.lon, b.lat]], "walk", paints[0]));
         if (last > 0) {
           const [off, on] = [alights[0], boards[1]];
           stops.push(
-            stopFeature(off, paints[0], { end: true, tag: "Aktarma", side: sideAwayFrom(rides[0], true) }),
+            stopFeature(off, paints[0], { end: true, tag: translate("Aktarma"), side: sideAwayFrom(rides[0], true) }),
           );
           if (off.id !== on.id) {
             stops.push(stopFeature(on, paints[1], { end: false }));
@@ -1039,6 +1167,14 @@ export class MapController {
       const { lon, lat } = scene.place;
       bounds.extend([lon - 0.009, lat - 0.006]).extend([lon + 0.009, lat + 0.006]);
       for (const s of scene.stops) bounds.extend([s.lon, s.lat]);
+    } else if (scene.kind === "reach") {
+      // Bir saatlik alanın tamamı değil, 45 dakikalık çekirdeği ekrana sığsın.
+      const f = scene.field;
+      if (f) {
+        const k = 0.36;
+        bounds.extend([scene.at.lon - (scene.at.lon - f.west) * k - 0.02, scene.at.lat - (scene.at.lat - f.south) * k - 0.02]);
+        bounds.extend([scene.at.lon + (f.east - scene.at.lon) * k + 0.02, scene.at.lat + (f.north - scene.at.lat) * k + 0.02]);
+      } else bounds.extend([scene.at.lon - 0.08, scene.at.lat - 0.06]).extend([scene.at.lon + 0.08, scene.at.lat + 0.06]);
     } else if (scene.kind === "plan") {
       for (const end of [scene.from, scene.to]) if (end) bounds.extend([end.lon, end.lat]);
       const chosen = scene.options[scene.selected];
@@ -1060,6 +1196,7 @@ export class MapController {
     }
     this.container.dataset.mapLight = k < 0.5 ? "night" : "day";
     if (flipped) this.hideTip(); // ipucundaki rozetin rengi değişti
+    if (flipped) this.paintField();
     this.paintRoute();
     this.dirty = true;
     this.lightListeners.forEach((f) => f(k));
@@ -1132,6 +1269,7 @@ export class MapController {
     this.frame = requestAnimationFrame(this.loop);
     const t = clock.now();
     this.applyLight(daylight(t));
+    if (this.following) this.stepFollow();
     if (this.drawing) this.paintRoute();
 
     // Bir semte bakarken ağ geri çekilir ama kaybolmaz; araçlar yolsuz görünmesin.

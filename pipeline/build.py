@@ -34,7 +34,9 @@ from clean import Line, Pattern, Stop, load_patterns, load_stops
 from geometry import pack_shape
 from places import Place, load_places
 from rail import load_rail
+from ridership import load_ridership
 from roads import RoadNetwork, norm_ref, to_xy
+from traffic import Traffic, apply_traffic
 from transit import load_transit
 
 BUILD = fetch.ROOT / "data" / "build"
@@ -46,8 +48,9 @@ SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE stops (
     id INTEGER PRIMARY KEY, code TEXT, name TEXT, towards TEXT, lat REAL, lon REAL,
-    line_count INTEGER, kind TEXT
+    line_count INTEGER, kind TEXT, lifts INTEGER
 );
+CREATE TABLE ridership (line TEXT, service INTEGER, hour INTEGER, boardings INTEGER);
 CREATE TABLE lines (
     id TEXT PRIMARY KEY, code TEXT, name TEXT, mode TEXT, operator TEXT, color TEXT, source TEXT,
     note TEXT, weekday_trips INTEGER, all_trips INTEGER
@@ -128,6 +131,22 @@ def shape_line(job: tuple[str, list[Pattern]]) -> list[dict]:
     return [shape_pattern(p, cache, ways) for p in patterns]
 
 
+def _hourly_bands(pattern: Pattern, service: int, index: int) -> list[tuple]:
+    """Aralıkları, süresi aynı kalan parçalara böler (trafik süreyi saatten saate değiştirir)."""
+    duration = {start: d for s, start, d in pattern.trips if s == service}
+    rows = []
+    for s, first, last, every in pattern.bands:
+        if s != service:
+            continue
+        begin = first
+        for start in range(first, last, every):
+            if duration[start] != duration[begin]:
+                rows.append((begin, start, every, duration[begin], index))
+                begin = start
+        rows.append((begin, last, every, duration[begin], index))
+    return rows
+
+
 def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> None:
     """Canlandırma için tüm ağ ve sefer kalkışları: küçük, tarayıcıda doğrudan okunur."""
     codes = sorted({p.line for p in patterns})
@@ -156,11 +175,10 @@ def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> 
         counts[service] = len(trips)
         chunks.append(np.array(trips, dtype="<u4").reshape(-1, 3).T.tobytes())
         bands = [
-            (first, last, every, p.trips[0][2], i)
+            row
             for i, p in enumerate(patterns)
             if p.bands and p.trips
-            for s, first, last, every in p.bands
-            if s == service
+            for row in _hourly_bands(p, service, i)
         ]
         band_counts[service] = len(bands)
         chunks.append(np.array(bands, dtype="<u4").reshape(-1, 5).tobytes())
@@ -195,6 +213,7 @@ def write_database(
     patterns: list[Pattern],
     shapes: list[dict],
     places: list[Place],
+    ridership: dict[str, dict[int, list[int]]],
     meta: dict,
 ) -> None:
     lines_at = defaultdict(set)
@@ -206,9 +225,9 @@ def write_database(
     db = sqlite3.connect(folder / "otobus.sqlite")
     db.executescript(SCHEMA)
     db.executemany(
-        "INSERT INTO stops VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO stops VALUES (?,?,?,?,?,?,?,?,?)",
         [
-            (s.id, s.code, s.name, s.towards, s.lat, s.lon, len(lines_at[s.id]), s.kind)
+            (s.id, s.code, s.name, s.towards, s.lat, s.lon, len(lines_at[s.id]), s.kind, s.lifts)
             for s in stops.values()
             if s.id in lines_at and s.lat is not None
         ],
@@ -236,6 +255,15 @@ def write_database(
         )
         db.executemany("INSERT INTO trips VALUES (?,?,?,?)", [(i, *t) for t in p.trips])
         db.executemany("INSERT INTO bands VALUES (?,?,?,?,?)", [(i, *b) for b in p.bands])
+    db.executemany(
+        "INSERT INTO ridership VALUES (?,?,?,?)",
+        [
+            (line, day, hour, n)
+            for line, days in ridership.items()
+            for day, hours in days.items()
+            for hour, n in enumerate(hours)
+        ],
+    )
     db.executemany(
         "INSERT INTO places VALUES (?,?,?,?,?,?)",
         [(p.id, p.name, p.kind, p.district, p.lat, p.lon) for p in places],
@@ -336,6 +364,10 @@ def build(sources: list[dict]) -> tuple[str, dict]:
     patterns += ready
     shapes += [p.shape for p in ready]
 
+    hourly = apply_traffic(Traffic(paths["traffic"]), lines, patterns, shapes)
+    ridership = load_ridership(paths["ridership"], lines)
+    log(f"trafik uygulandı; {len(ridership)} hattın doluluk eğrisi var")
+
     served = used_stops(_stops, patterns)
     places = load_places(paths["osm-places"], served)
     calendar = paths["iett-calendar"].read_text("utf-8-sig").splitlines()[1].split(";")
@@ -355,6 +387,7 @@ def build(sources: list[dict]) -> tuple[str, dict]:
         "patterns": len(patterns),
         "trips": sum(len(p.trips) for p in patterns),
         "zero_duration_trips": report["zero_duration"],
+        "traffic": hourly,
         "gone_lines": other_report.get("gone", 0),
         "repaired_stops": repaired,
         "straight_share": round(straight, 4),
@@ -362,7 +395,7 @@ def build(sources: list[dict]) -> tuple[str, dict]:
     version = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = BUILD / version
     folder.mkdir(parents=True)
-    write_database(folder, lines, _stops, patterns, shapes, places, meta)
+    write_database(folder, lines, _stops, patterns, shapes, places, ridership, meta)
     write_network(folder, patterns, shapes)
     log(f"yazıldı: {folder.relative_to(fetch.ROOT)}")
     return version, meta

@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
@@ -16,14 +17,13 @@ from fastapi.staticfiles import StaticFiles
 
 from .data import BUILD, ROOT, SERVICES, Live
 from .journeys import ALL_GROUPS
-from .notices import Notices
+from .notices import lift_faults, notices, traffic_index
 
 CHECK_EVERY = 24 * 3600
 CHECK_STAMP = BUILD / "last_check"
 UPDATE_LOG = ROOT / "data" / "update.log"
 
 live = Live()
-notices = Notices()
 
 
 def update_loop() -> None:
@@ -55,6 +55,10 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="İstanbul Ulaşım", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=5)
+
+
+def groups_of(modes: str) -> frozenset[str]:
+    return frozenset(modes.split(",")) & ALL_GROUPS if modes else ALL_GROUPS
 
 
 def check_service(day: int) -> int:
@@ -124,9 +128,43 @@ def plan(
     to_lon: float = Query(ge=27, le=31),
     day: int = 0,
     modes: str = "",
+    prefer: Literal["fast", "walk", "few"] = "fast",
+    stepfree: bool = False,
 ) -> dict:
-    groups = frozenset(modes.split(",")) & ALL_GROUPS if modes else ALL_GROUPS
-    return live.get().plan((from_lat, from_lon), (to_lat, to_lon), check_service(day), groups)
+    a, b = (from_lat, from_lon), (to_lat, to_lon)
+    return live.get().plan(a, b, check_service(day), groups_of(modes), prefer, stepfree)
+
+
+@app.get("/api/reach")
+def reach(
+    lat: float = Query(ge=40, le=42),
+    lon: float = Query(ge=27, le=31),
+    at: int = Query(ge=0, lt=86400),
+    day: int = 0,
+    modes: str = "",
+    stepfree: bool = False,
+) -> dict:
+    """Bir saat içinde varılan duraklar: [durak, saniye] çiftleri."""
+    found = live.get().planner.reach(
+        (lat, lon), at, check_service(day), groups_of(modes), stepfree=stepfree
+    )
+    return {"stops": list(found.items())}
+
+
+@app.get("/api/crowding")
+def crowding() -> dict:
+    return live.get().crowding()
+
+
+@app.get("/api/fares")
+def fares() -> FileResponse:
+    return FileResponse(ROOT / "pipeline" / "fares.json")
+
+
+@app.get("/api/now")
+def now() -> dict:
+    """Anlık durum: trafik indeksi (0-100) ve arızalı asansörler."""
+    return {"traffic": traffic_index.get(), "lifts": lift_faults.get()}
 
 
 if (ROOT / "web" / "dist").exists():

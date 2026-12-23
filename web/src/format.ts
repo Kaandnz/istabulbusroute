@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { clock, DAY_SECONDS } from "./clock";
+import { getLang, locale, t } from "./i18n";
 import type { Place, Service, StopInfo, Trip } from "./types";
 
 export const useClock = () => {
@@ -19,22 +20,29 @@ export const minutes = (seconds: number) => Math.max(1, Math.round(seconds / 60)
 /** Ekranda yazan iki saatin farkı; yuvarlama yüzünden bir dakika oynamasın. */
 export const span = (from: number, to: number) => Math.floor(to / 60) - Math.floor(from / 60);
 
-export const number = new Intl.NumberFormat("tr-TR");
+export const number = { format: (n: number) => n.toLocaleString(locale()) };
+export const money = (n: number) =>
+  `${n.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺`;
 
 export const distance = (m: number) =>
   m < 1000
     ? `${Math.round(m / 10) * 10} m`
-    : `${(m / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} km`;
+    : `${(m / 1000).toLocaleString(locale(), { maximumFractionDigits: 1 })} km`;
 
-export const SERVICE_NAMES: Record<Service, string> = {
+const SERVICE_NAMES: Record<Service, string> = {
   0: "Hafta içi",
   6: "Cumartesi",
   7: "Pazar",
 };
+export const serviceName = (service: Service) => t(SERVICE_NAMES[service]);
+
+/** "M2 istasyonu", "vapur iskelesi" gibi bizim yazdığımız tarifler çevrilir; ötekiler özel ad. */
+const known = (towards: string) =>
+  towards.endsWith(" istasyonu") ? t("{line} istasyonu", { line: towards.replace(" istasyonu", "") }) : t(towards);
 
 /** Durak tarifi çoğunlukla yön, bazen peron veya son durak bilgisidir. */
 export const towardsText = (towards: string) =>
-  /peron|son ?durak|istasyon|iskele|durağı|\(/i.test(towards) ? towards : `${towards} yönü`;
+  /peron|son ?durak|istasyon|iskele|durağı|\(/i.test(towards) ? known(towards) : t("{place} yönü", { place: towards });
 
 export const upper = (text: string) => text.toLocaleUpperCase("tr");
 
@@ -115,14 +123,15 @@ export function searchAreas(places: Place[], names: SearchNames, text: string, l
 }
 
 export const placeTitle = (p: Place) => (p.kind === "ilçe" ? p.name : `${p.name}, ${p.district}`);
-export const placeKind = (p: Place) => (p.kind === "ilçe" ? "ilçe" : `${p.district}, ${p.kind}`);
+export const placeKind = (p: Place) => (p.kind === "ilçe" ? t("ilçe") : `${p.district}, ${t(p.kind)}`);
 
 type Kind = StopInfo["kind"];
 const KIND_NAMES: Record<Kind, string> = { bus: "durak", rail: "istasyon", ferry: "iskele", minibus: "minibüs durağı" };
-export const kindName = (kind: Kind) => KIND_NAMES[kind];
+export const kindName = (kind: Kind) => t(KIND_NAMES[kind]);
 
 /** "Taksim istasyonuna", "Üsküdar İskelesi'ne", "Moda durağında": durağın türüne göre ek. */
 export function atStop(name: string, kind: Kind, suffix: "to" | "at"): [name: string, rest: string] {
+  if (getLang() === "en") return [name, kind === "rail" ? " station" : kind === "ferry" ? "" : " stop"];
   if (kind === "ferry") return [name, /iskelesi$/i.test(name) ? (suffix === "to" ? "'ne" : "'nde") : suffix === "to" ? "'ye" : "'de"];
   if (kind === "rail") return [name, suffix === "to" ? " istasyonuna" : " istasyonunda"];
   return [name, suffix === "to" ? " durağına" : " durağında"];

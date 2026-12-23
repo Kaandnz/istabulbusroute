@@ -31,7 +31,7 @@ class Dataset:
         self.stops = {
             row["id"]: dict(row)
             for row in self.db.execute(
-                "SELECT id, code, name, towards, lat, lon, line_count, kind FROM stops"
+                "SELECT id, code, name, towards, lat, lon, line_count, kind, lifts FROM stops"
             )
         }
         self.modes = dict(self.db.execute("SELECT id, mode FROM lines"))
@@ -56,7 +56,7 @@ class Dataset:
             "lines": [list(r) for r in lines],
             "stops": [
                 [s["id"], s["name"], s["towards"], round(s["lat"], 6), round(s["lon"], 6),
-                 s["line_count"], s["kind"]]
+                 s["line_count"], s["kind"], self._lift_state(s)]
                 for s in self.stops.values()
             ],
             "places": [
@@ -64,6 +64,25 @@ class Dataset:
                 for r in self.db.execute("SELECT id, name, kind, district, lat, lon FROM places")
             ],
         }  # fmt: skip
+
+    def _lift_state(self, stop: dict) -> int | None:
+        """1: asansörlü, 0: bilgi yok (metro istasyonu), None: asansör konusu değil."""
+        if stop["kind"] != "rail" or stop["lifts"] is None:
+            return None
+        return int(stop["id"] not in self.planner.no_lift)
+
+    def crowding(self) -> dict:
+        """Hat başına {gün: [24]}: o saatin, hattın en yoğun saatine oranı, yüzde."""
+        raw: dict[str, dict[int, list[int]]] = {}
+        for line, service, hour, n in self.db.execute(
+            "SELECT line, service, hour, boardings FROM ridership"
+        ):
+            raw.setdefault(line, {}).setdefault(service, [0] * 24)[hour] = n
+        out = {}
+        for line, days in raw.items():
+            peak = max(max(hours) for hours in days.values()) or 1
+            out[line] = {d: [round(100 * n / peak) for n in hours] for d, hours in days.items()}
+        return out
 
     @staticmethod
     def _shape(blob: bytes) -> list[list[float]]:
@@ -183,8 +202,10 @@ class Dataset:
         b: tuple[float, float],
         service: int,
         groups: frozenset[str] = ALL_GROUPS,
+        prefer: str = "fast",
+        stepfree: bool = False,
     ) -> dict:
-        return self.planner.plan(a, b, service, groups)
+        return self.planner.plan(a, b, service, groups, prefer, stepfree)
 
 
 class Live:

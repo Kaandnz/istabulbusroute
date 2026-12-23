@@ -1,3 +1,5 @@
+import type { ReachField } from "./map/reach";
+
 /** API cevapları ile harita ve panellerin paylaştığı tipler. */
 
 export type Service = 0 | 6 | 7; // hafta içi, cumartesi, pazar
@@ -26,6 +28,8 @@ export interface StopInfo {
   lineCount: number;
   /** Otobüs durağı, istasyon, iskele veya minibüs durağı. */
   kind: "bus" | "rail" | "ferry" | "minibus";
+  /** Metro istasyonunda 1: asansörlü, 0: bilgi yok; öteki duraklarda null. */
+  lift: 0 | 1 | null;
 }
 
 /** İlçe, mahalle, semt veya köy. */
@@ -194,6 +198,7 @@ export type Scene =
   | { kind: "line"; line: LineDetail; pattern: Pattern }
   | { kind: "stop"; stop: StopInfo; lines: string[] }
   | { kind: "place"; place: Place; stops: StopInfo[] }
+  | { kind: "reach"; at: LatLon; field: ReachField | null }
   | {
       kind: "plan";
       from: LatLon | null;

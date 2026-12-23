@@ -137,9 +137,10 @@ def load_transit(paths: dict[str, Path]) -> tuple[list[Line], list[Pattern], dic
     raw_stops = {s["stop_id"]: s for s in get("stops")}
     bands = defaultdict(list)
     for f in get("frequencies"):
-        bands[f["trip_id"]].append(
-            (_seconds(f["start_time"]), _seconds(f["end_time"]), int(f["headway_secs"]))
-        )
+        first, last = _seconds(f["start_time"]), _seconds(f["end_time"])
+        if last <= first:  # 17:00-01:00 gibi gece yarısını aşan aralık
+            last += 86400
+        bands[f["trip_id"]].append((first, last, int(f["headway_secs"])))
     calls = defaultdict(list)
     for c in get("stop_times"):
         if c["stop_id"] in raw_stops and c["arrival_time"]:

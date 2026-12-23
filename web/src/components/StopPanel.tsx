@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { clock } from "../clock";
-import { fold, hhmm, minutes, SERVICE_NAMES, towardsText, useClock, wait } from "../format";
+import { fold, hhmm, minutes, serviceName, towardsText, useClock, wait } from "../format";
+import { t, useLang } from "../i18n";
 import { labelOf, lineOf } from "../lines";
+import { useLive } from "../live";
 import { go, href } from "../route";
 import type { StopDetail, StopInfo } from "../types";
-import { Badge, Icon, Notice } from "./ui";
+import { SaveBar } from "./extras";
+import { Alert, Badge, Icon, Notice } from "./ui";
 
 const PAGE = 30;
 
@@ -22,6 +25,8 @@ function transfers(info: StopInfo | undefined, stops: StopInfo[]): StopInfo[] {
 
 export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined; stops: StopInfo[] }) {
   const { stop, info } = props;
+  useLang();
+  const faults = useLive().lifts[stop.id];
   const others = useMemo(() => transfers(info, props.stops), [info, props.stops]);
   const { service } = useClock();
   const now = clock.now();
@@ -51,19 +56,27 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
         <h1>{stop.name}</h1>
         <p>
           {stop.towards && towardsText(stop.towards)}
-          {info?.kind === "bus" && ` · Durak no ${stop.code}`}
+          {info?.kind === "bus" && ` · ${t("Durak no {code}", { code: stop.code })}`}
         </p>
         <div className="actions">
           <button type="button" onClick={() => go({ view: "plan", from: here, to: null })}>
-            Buradan git
+            {t("Buradan git")}
           </button>
           <button type="button" onClick={() => go({ view: "plan", from: null, to: here })}>
-            Buraya gel
+            {t("Buraya gel")}
+          </button>
+          <button type="button" onClick={() => go({ view: "reach", at: here })}>
+            {t("Nereye ulaşırım")}
+          </button>
+          <button type="button" onClick={() => go({ view: "board", id: stop.id })}>
+            {t("Durak ekranı")}
           </button>
         </div>
+        <SaveBar id={`stop:${stop.id}`} place={{ ...here, name: stop.name }} />
+        {faults && <Alert>{t("{n} asansör arızalı veya bakımda", { n: faults })}</Alert>}
         {others.length > 0 && (
           <p className="transfers">
-            Aktarma:{" "}
+            {t("Aktarma")}:{" "}
             {others.map((s, i) => (
               <span key={s.id}>
                 {i > 0 && ", "}
@@ -73,7 +86,7 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
           </p>
         )}
         {lines.length > 0 && (
-          <div className="chips" role="group" aria-label="Hatta göre süz">
+          <div className="chips" role="group" aria-label={t("Hatta göre süz")}>
             {lines.map((code) => (
               <button
                 key={code}
@@ -89,7 +102,7 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
       </div>
       <div className="scroll">
         <h2>
-          {hhmm(now)} sonrası
+          {t("{time} sonrası", { time: hhmm(now) })}
         </h2>
         {upcoming.length ? (
           <ul className="rows">
@@ -103,7 +116,7 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
                       {d[4] ? "~" : ""}
                       {hhmm(d[0])}
                     </time>
-                    <small>{w < 60 ? "şimdi" : w < 3600 ? `${minutes(w)} dk` : ""}</small>
+                    <small>{w < 60 ? t("şimdi") : w < 3600 ? t("{n} dk", { n: minutes(w) }) : ""}</small>
                   </span>
                 </a>
               </li>
@@ -111,12 +124,15 @@ export function StopPanel(props: { stop: StopDetail; info: StopInfo | undefined;
           </ul>
         ) : (
           <Notice>
-            {SERVICE_NAMES[service]} tarifesinde bu saatten sonra {line ? `${labelOf(lineOf(line))} ` : ""}sefer yok.
+            {t("{day} tarifesinde bu saatten sonra {line} sefer yok.", {
+              day: serviceName(service),
+              line: line ? labelOf(lineOf(line)) : "",
+            })}
           </Notice>
         )}
         {upcoming.length > limit && (
           <button type="button" className="more" onClick={() => setLimit(limit + PAGE)}>
-            Daha sonraki saatler <Icon name="plus" />
+            {t("Daha sonraki saatler")} <Icon name="plus" />
           </button>
         )}
       </div>

@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from server.data import BUILD, Live
-from server.journeys import TRANSFER_BUFFER, WORTH_TRANSFER
+from server.journeys import PREFS, TRANSFER_BUFFER
 
 KADIKOY = (40.9925, 29.0236)
 TAKSIM = (41.0370, 28.9850)
@@ -18,8 +18,13 @@ SILIVRI = (41.0740, 28.2470)
 
 def split(plan):
     direct = [j for j in plan["journeys"] if len(plan["options"][j[0]]["legs"]) == 1]
-    change = [j for j in plan["journeys"] if len(plan["options"][j[0]]["legs"]) == 2]
+    change = [j for j in plan["journeys"] if len(plan["options"][j[0]]["legs"]) > 1]
     return direct, change
+
+
+def walked(plan):
+    totals = [sum(w["distance"] for w in plan["options"][j[0]]["walks"]) for j in plan["journeys"]]
+    return sum(totals) / len(totals)
 
 
 @unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
@@ -51,11 +56,11 @@ class PlanTest(unittest.TestCase):
     def test_every_transfer_can_be_caught(self):
         for plan in (self.there, self.back, self.crossing):
             for option, *times in split(plan)[1]:
-                walk = plan["options"][option]["walks"][1]["seconds"]
-                on, off, next_on, next_off = times
-                self.assertLess(on, off)
-                self.assertGreaterEqual(next_on - off, walk + TRANSFER_BUFFER - 2)
-                self.assertLess(next_on, next_off)
+                walks = plan["options"][option]["walks"]
+                self.assertEqual(times, sorted(times))
+                for leg in range(1, len(times) // 2):
+                    off, on = times[leg * 2 - 1], times[leg * 2]
+                    self.assertGreaterEqual(on - off, walks[leg]["seconds"] + TRANSFER_BUFFER - 2)
 
     def test_transfer_times_come_from_real_trips(self):
         for option, *times in split(self.crossing)[1]:
@@ -81,8 +86,25 @@ class PlanTest(unittest.TestCase):
         for j in change:
             leave, arrive = door_to_door(j)
             # Yürüme süreleri saniyeye yuvarlandığı için 2 saniyelik pay bırakılır.
-            better = [a for l, a in rides if l >= leave + 2 and a < arrive + WORTH_TRANSFER - 2]
+            better = [a for l, a in rides if l >= leave + 2 and a < arrive + PREFS["fast"].worth - 2]
             self.assertEqual(better, [])
+
+    def test_two_transfers_cross_the_whole_city(self):
+        plan = self.data.plan((41.0330, 28.6750), (40.9620, 29.2660), 0)
+        most = max(len(o["legs"]) for o in plan["options"])
+        self.assertEqual(most, 3)
+
+    def test_preferences_change_the_result(self):
+        fast = self.data.plan(KADIKOY, TAKSIM, 0)
+        walk = self.data.plan(KADIKOY, TAKSIM, 0, prefer="walk")
+        few = self.data.plan(KADIKOY, TAKSIM, 0, prefer="few")
+        self.assertLess(walked(walk), walked(fast))
+        self.assertLess(len(split(few)[1]), len(split(fast)[1]))
+
+    def test_step_free_avoids_stations_without_a_known_lift(self):
+        plan = self.data.plan((40.9800, 29.0700), (41.0250, 29.0990), 0, stepfree=True)
+        used = {leg[k]["id"] for o in plan["options"] for leg in o["legs"] for k in ("board", "alight")}
+        self.assertFalse(used & self.data.planner.no_lift)
 
     def test_unconnected_places_have_no_journey(self):
         self.assertEqual(self.data.plan(AGVA, SILIVRI, 0)["journeys"], [])
@@ -162,6 +184,34 @@ class ModesTest(unittest.TestCase):
         starts = {t[0] for t in pattern["trips"][0]}
         first, last, every = pattern["bands"][0][0]
         self.assertLessEqual(set(range(first, last, every)), starts)
+
+
+@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+class ReachTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = Live().get()
+
+    def test_reach_grows_with_time_and_respects_the_limit(self):
+        found = self.data.planner.reach(KADIKOY, 9 * 3600, 0)
+        self.assertLessEqual(max(found.values()), 3600)
+        quarter = sum(t <= 900 for t in found.values())
+        self.assertLess(quarter * 5, len(found))
+
+    def test_reach_is_never_later_than_a_planned_journey(self):
+        when = 9 * 3600
+        found = self.data.planner.reach(KADIKOY, when, 0, horizon=2 * 3600)
+        plan = self.data.plan(KADIKOY, TAKSIM, 0)
+        for option, *times in plan["journeys"]:
+            legs, walks = plan["options"][option]["legs"], plan["options"][option]["walks"]
+            if times[0] - walks[0]["seconds"] < when or times[-1] > when + 2 * 3600:
+                continue
+            self.assertLessEqual(found[legs[-1]["alight"]["id"]], times[-1] - when + 2)
+
+    def test_fewer_vehicles_reach_fewer_places(self):
+        every = self.data.planner.reach(KADIKOY, 9 * 3600, 0)
+        ferry = self.data.planner.reach(KADIKOY, 9 * 3600, 0, frozenset({"ferry"}))
+        self.assertLess(len(ferry), len(every))
 
 
 @unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")

@@ -1,5 +1,6 @@
 /** Hat kimliğinden kod, renk ve türe giden tek sözlük. Rozetler, tabela ve harita bunu kullanır. */
 import { DAY, NIGHT, type Palette } from "./palette";
+import { t } from "./i18n";
 import type { Group, LineInfo, Mode } from "./types";
 
 export const GROUP_OF: Record<Mode, Group> = {
@@ -17,7 +18,7 @@ export const GROUP_OF: Record<Mode, Group> = {
 
 export const GROUPS: Group[] = ["bus", "metrobus", "rail", "ferry", "minibus"];
 
-export const GROUP_NAMES: Record<Group, string> = {
+const GROUP_NAMES: Record<Group, string> = {
   bus: "Otobüs",
   metrobus: "Metrobüs",
   rail: "Raylı",
@@ -25,7 +26,7 @@ export const GROUP_NAMES: Record<Group, string> = {
   minibus: "Minibüs, dolmuş",
 };
 
-export const MODE_NAMES: Record<Mode, string> = {
+const MODE_NAMES: Record<Mode, string> = {
   bus: "Otobüs",
   metrobus: "Metrobüs",
   metro: "Metro",
@@ -37,6 +38,9 @@ export const MODE_NAMES: Record<Mode, string> = {
   minibus: "Minibüs",
   dolmus: "Dolmuş",
 };
+
+export const groupName = (group: Group) => t(GROUP_NAMES[group]);
+export const modeName = (mode: Mode) => t(MODE_NAMES[mode]);
 
 const unknown = (id: string): LineInfo => ({
   id,
@@ -59,7 +63,7 @@ export const lineOf = (id: string): LineInfo => known.get(id) ?? unknown(id);
 export const groupOfLine = (id: string): Group => GROUP_OF[lineOf(id).mode];
 
 /** Vapurların yolcunun bildiği bir kodu yok; rozette tür adı yazar. */
-export const labelOf = (line: LineInfo) => line.code || MODE_NAMES[line.mode];
+export const labelOf = (line: LineInfo) => line.code || modeName(line.mode);
 
 type RGB = [number, number, number];
 export const rgb = (hex: string): RGB => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as RGB;

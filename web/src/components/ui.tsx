@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { upper } from "../format";
-import { colorOf, GROUP_NAMES, GROUP_OF, GROUPS, inkOn, labelOf, lineOf, MODE_NAMES } from "../lines";
+import { t, useLang } from "../i18n";
+import { colorOf, GROUP_OF, GROUPS, groupName, inkOn, labelOf, lineOf, modeName } from "../lines";
 import { modes, useModes } from "../modes";
 import type { Group } from "../types";
 
@@ -40,7 +41,7 @@ export function Badge({ id, dim }: { id: string; dim?: boolean }) {
       data-group={group}
       data-long={label.length > 5 || undefined}
       data-dim={dim || undefined}
-      title={`${MODE_NAMES[line.mode]}${line.name ? `: ${line.name}` : ""}`}
+      title={`${modeName(line.mode)}${line.name ? `: ${line.name}` : ""}`}
     >
       {line.code ? line.code : <GroupIcon group={group} />}
       {!line.code && <span className="sr">{label}</span>}
@@ -54,7 +55,7 @@ export function LineSign({ id, to }: { id: string; to: string }) {
   const group = GROUP_OF[line.mode];
   if (group === "bus" || group === "metrobus")
     return (
-      <div className="led" aria-label={`${line.code}, ${to} yönü`}>
+      <div className="led" aria-label={`${line.code}, ${t("{place} yönü", { place: to })}`}>
         <span className="led-code">{upper(line.code)}</span>
         <span className="led-to" key={to} data-long={to.length > 13 || undefined}>
           {upper(to)}
@@ -62,12 +63,12 @@ export function LineSign({ id, to }: { id: string; to: string }) {
       </div>
     );
   return (
-    <div className="plate themed" style={tone(id)} aria-label={`${labelOf(line)}, ${to} yönü`}>
+    <div className="plate themed" style={tone(id)} aria-label={`${labelOf(line)}, ${t("{place} yönü", { place: to })}`}>
       <span className="plate-code" data-long={line.code.length > 3 || undefined}>
         {line.code && line.mode !== "train" ? line.code : <GroupIcon group={group} />}
       </span>
       <span className="plate-to" key={to}>
-        <small>{line.mode === "train" ? "Marmaray" : MODE_NAMES[line.mode]}</small>
+        <small>{modeName(line.mode)}</small>
         {to}
       </span>
     </div>
@@ -76,21 +77,22 @@ export function LineSign({ id, to }: { id: string; to: string }) {
 
 /** Haritada ve aramada hangi araçların olacağı. */
 export function ModeToggles({ compact }: { compact?: boolean }) {
+  useLang();
   const active = useModes();
   return (
-    <div className="mode-toggles" role="group" aria-label="Araçlar" data-compact={compact || undefined}>
+    <div className="mode-toggles" role="group" aria-label={t("Araçlar")} data-compact={compact || undefined}>
       {GROUPS.map((g) => (
         <button
           key={g}
           type="button"
           data-group={g}
           aria-pressed={active.has(g)}
-          aria-label={GROUP_NAMES[g]}
-          title={active.has(g) ? `${GROUP_NAMES[g]}: gizle` : `${GROUP_NAMES[g]}: göster`}
+          aria-label={groupName(g)}
+          title={t(active.has(g) ? "{name}: gizle" : "{name}: göster", { name: groupName(g) })}
           onClick={() => modes.toggle(g)}
         >
           <GroupIcon group={g} />
-          <span>{GROUP_NAMES[g]}</span>
+          <span>{groupName(g)}</span>
         </button>
       ))}
     </div>
@@ -132,6 +134,14 @@ const PATHS = {
   minus: "M5 12h14",
   home: "M12 3v4M12 17v4M3 12h4M17 12h4M12 16a4 4 0 100-8 4 4 0 000 8z",
   alert: "M12 4l9 16H3zM12 10v4.500M12 17.500h.01",
+  star: "M12 4l2.500 5.200 5.700.8-4.100 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.8z",
+  house: "M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6",
+  work: "M4 8h16v11H4zM9 8V5h6v3M4 13h16",
+  locate: "M12 3v3M12 18v3M3 12h3M18 12h3M12 18a6 6 0 100-12 6 6 0 000 12zM12 13a1 1 0 100-2 1 1 0 000 2z",
+  tune: "M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM9 19.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z",
+  people: "M9 11a3 3 0 100-6 3 3 0 000 6zM3.500 19c0-3 2.500-5 5.500-5s5.500 2 5.500 5M16 11a2.500 2.500 0 100-5M17 14c2.200.3 3.800 2 3.800 4.500",
+  camera: "M4 7h11v10H4zM15 11l5-3v8l-5-3",
+  board: "M4 5h16v11H4zM8 20h8M12 16v4M7.500 9h5M7.500 12h9",
 };
 export const Icon = ({ name }: { name: keyof typeof PATHS }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" data-solid={name === "play" || undefined}>

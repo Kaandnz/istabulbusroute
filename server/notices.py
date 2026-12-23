@@ -1,4 +1,4 @@
-"""Metro İstanbul'un anlık işletme duyuruları (arıza, bakım, kapanan hat)."""
+"""İBB'nin anlık servisleri: metro duyuruları, asansör arızaları ve trafik indeksi."""
 
 from __future__ import annotations
 
@@ -8,42 +8,76 @@ import re
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 
-URL = "https://api.ibb.gov.tr/MetroIstanbul/api/MetroMobile/V2/GetServiceStatuses"
-MAX_AGE = 600
+METRO = "https://api.ibb.gov.tr/MetroIstanbul/api/MetroMobile/V2"
+TRAFFIC = "https://api.ibb.gov.tr/tkmservices/api/TrafficData/v1/TrafficIndexHistory/1/5M"
+API_OFFSET = 20_000_000  # pipeline/rail.py ile aynı: istasyon numarası -> durak numarası
 RETRY = 60
 
 
-class Notices:
-    """On dakikada bir tazelenir. Servise ulaşılamazsa son bilinen duyurular kalır."""
+class Cached:
+    """Belli aralıkla tazelenen bilgi. Servise ulaşılamazsa son bilinen değer kalır."""
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._items: list[dict] = []
+    def __init__(self, fetch: Callable, max_age: int, empty) -> None:
+        self._fetch, self._max_age, self._value = fetch, max_age, empty
         self._until = 0.0
+        self._lock = threading.Lock()
 
-    def get(self) -> list[dict]:
+    def get(self):
         with self._lock:
             if time.time() >= self._until:
                 try:
-                    self._items = self._fetch()
-                    self._until = time.time() + MAX_AGE
-                except (OSError, ValueError, KeyError):
+                    self._value = self._fetch()
+                    self._until = time.time() + self._max_age
+                except (OSError, ValueError, KeyError, IndexError, TypeError):
                     self._until = time.time() + RETRY
-            return self._items
+            return self._value
 
-    @staticmethod
-    def _fetch() -> list[dict]:
-        req = urllib.request.Request(URL, headers={"User-Agent": "transit-data-fetcher/1.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            rows = json.loads(resp.read()).get("Data") or []
-        return [
-            {
-                "line": "metro:" + r["LineName"].replace("\u200b", "").strip(),
-                "text": html.unescape(re.sub(r"<[^>]+>|\s+", " ", r["Description"])).strip(),
-                "updated": r["UpdateDate"][:10],
-                "closed": "işletmeye kapalı" in r["Description"],
-            }
-            for r in rows
-            if r["IsActive"] and r["Description"]
-        ]
+
+def _json(url: str, body: dict | None = None):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode() if body else None,
+        headers={
+            "User-Agent": "transit-data-fetcher/1.0",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        return json.loads(resp.read())
+
+
+def _notices() -> list[dict]:
+    return [
+        {
+            "line": "metro:" + r["LineName"].replace("\u200b", "").strip(),
+            "text": html.unescape(re.sub(r"<[^>]+>|\s+", " ", r["Description"])).strip(),
+            "updated": r["UpdateDate"][:10],
+            "closed": "işletmeye kapalı" in r["Description"],
+        }
+        for r in _json(f"{METRO}/GetServiceStatuses").get("Data") or []
+        if r["IsActive"] and r["Description"]
+    ]
+
+
+def _lift_faults() -> dict[int, int]:
+    """Durak numarası -> arızalı veya bakımdaki asansör sayısı."""
+    found: dict[int, int] = {}
+    body = {"EquipmentGroupName": "Asansör"}
+    for item in _json(f"{METRO}/GetFaultyEquipmentDetails", body).get("Data") or []:
+        for e in item["Equipments"]:
+            stop = API_OFFSET + int(e["StationId"])
+            found[stop] = found.get(stop, 0) + 1
+    return found
+
+
+def _traffic_index() -> dict | None:
+    latest = max(_json(TRAFFIC), key=lambda x: x["TrafficIndexDate"])
+    return {"value": int(latest["TrafficIndex"]), "at": latest["TrafficIndexDate"]}
+
+
+notices = Cached(_notices, 600, [])
+lift_faults = Cached(_lift_faults, 600, {})
+traffic_index = Cached(_traffic_index, 300, None)

@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clock } from "../clock";
-import { distance, hhmm, minutes, nextAt, SERVICE_NAMES, useClock, wait } from "../format";
+import { distance, hhmm, minutes, money, nextAt, serviceName, useClock, wait } from "../format";
+import { lower, t, t as translate, useLang } from "../i18n";
 import { groupOfLine, lineOf } from "../lines";
+import { useLive } from "../live";
 import { go, href } from "../route";
 import type { Group, LineDetail, LineNotice, Pattern, Service, Trip } from "../types";
+import { CrowdChart, SaveBar } from "./extras";
 import { Alert, LineSign, Notice, Segmented, tone } from "./ui";
 
 const STOP_WORD: Record<Group, string> = {
-  bus: "durak",
-  metrobus: "durak",
-  rail: "istasyon",
-  ferry: "iskele",
-  minibus: "durak",
+  bus: "{n} durak",
+  metrobus: "{n} durak",
+  rail: "{n} istasyon",
+  ferry: "{n} iskele",
+  minibus: "{n} durak",
 };
 
 const ROW = 44; // .stops li yüksekliği ile aynı
@@ -29,11 +32,13 @@ const signText = (p: Pattern) => (p.ring && !/ring$/i.test(p.to) ? `${p.to} ring
 
 export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: LineNotice | undefined }) {
   const { line, pattern, notice } = props;
+  useLang();
   const { service } = useClock();
+  const live = useLive();
   const info = lineOf(line.id);
   const group = groupOfLine(line.id);
   const iett = info.source === "iett";
-  const [tab, setTab] = useState<"stops" | "times">("stops");
+  const [tab, setTab] = useState<"stops" | "times" | "crowd">("stops");
   const show = (p: Pattern) => go({ view: "line", id: line.id, pattern: p.id }, true);
 
   const directions = (["G", "D"] as const)
@@ -47,7 +52,9 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
   const typical = (trips.length ? trips : Object.values(pattern.trips).flat())
     .map((t) => t[1])
     .sort((a, b) => a - b);
-  const ride = typical[typical.length >> 1] ?? 0;
+  const [quick, slow] = [typical[0] ?? 0, typical[typical.length - 1] ?? 0];
+  const price = live.fares?.special[info.code]?.[0] ?? live.fares?.dolmus[info.code] ?? null;
+  const fare = info.mode === "bus" || info.mode === "dolmus" ? price : null;
 
   return (
     <div className="line-view themed" style={tone(line.id)}>
@@ -55,7 +62,7 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
         <LineSign id={line.id} to={signText(pattern)} />
         {notice && <Alert>{notice.text}</Alert>}
         {directions.length > 1 && (
-          <div className="directions" role="group" aria-label="Yön">
+          <div className="directions" role="group" aria-label={t("Yön")}>
             {directions.map((p) => (
               <button
                 key={p.direction}
@@ -63,7 +70,7 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
                 aria-pressed={p.direction === pattern.direction}
                 onClick={() => show(p)}
               >
-                <small>{!iett ? "Yön" : p.direction === "G" ? "Gidiş" : "Dönüş"}</small>
+                <small>{t(!iett ? "Yön" : p.direction === "G" ? "Gidiş" : "Dönüş")}</small>
                 {signText(p)}
               </button>
             ))}
@@ -71,43 +78,56 @@ export function LinePanel(props: { line: LineDetail; pattern: Pattern; notice: L
         )}
         {variants.length > 1 && (
           <label className="variant">
-            <span>Güzergâh</span>
+            <span>{t("Güzergâh")}</span>
             <select
               value={pattern.id}
               onChange={(e) => show(variants.find((v) => v.id === Number(e.target.value))!)}
             >
               {variants.map((v, i) => (
                 <option key={v.id} value={v.id}>
-                  {iett && i === 0 ? "Asıl güzergâh" : v.note || `${v.from} – ${v.to}, ${v.stops.length} ${STOP_WORD[group]}`}
-                  {` (${v.trips[service].length} sefer)`}
+                  {iett && i === 0
+                    ? t("Asıl güzergâh")
+                    : v.note || `${v.from} – ${v.to}, ${t(STOP_WORD[group], { n: v.stops.length })}`}
+                  {` (${t("{n} sefer", { n: v.trips[service].length })})`}
                 </option>
               ))}
             </select>
           </label>
         )}
         <p className="facts">
-          <span>
-            {pattern.stops.length} {STOP_WORD[group]}
-          </span>
+          <span>{t(STOP_WORD[group], { n: pattern.stops.length })}</span>
           <span>{distance(pattern.length)}</span>
-          {ride > 0 && <span>yaklaşık {minutes(ride)} dk</span>}
+          {slow > 0 && (
+            <span title={slow - quick > 180 ? t("Trafiğe göre değişir") : undefined}>
+              {slow - quick > 180
+                ? t("{from}–{to} dk", { from: minutes(quick), to: minutes(slow) })
+                : t("yaklaşık {n} dk", { n: minutes(slow) })}
+            </span>
+          )}
+          {fare && <span>{money(fare)}</span>}
         </p>
-        {info.source === "ibb-2024" && <p className="source">{info.operator}, 2024 tarifesi. Değişmiş olabilir.</p>}
-        {info.note && <p className="source">{info.note}</p>}
+        {info.source === "ibb-2024" && <p className="source">{t("{operator}, 2024 tarifesi. Değişmiş olabilir.", { operator: info.operator })}</p>}
+        {info.note && <p className="source">{t(info.note)}</p>}
+        <SaveBar id={`line:${line.id}`} />
         <Segmented
-          label="Görünüm"
+          label={t("Görünüm")}
           value={tab}
           onChange={setTab}
           options={[
-            { value: "stops", label: group === "rail" ? "İstasyonlar" : group === "ferry" ? "İskeleler" : "Duraklar" },
-            { value: "times", label: "Kalkış saatleri" },
+            { value: "stops", label: t(group === "rail" ? "İstasyonlar" : group === "ferry" ? "İskeleler" : "Duraklar") },
+            { value: "times", label: t("Kalkışlar") },
+            { value: "crowd", label: t("Doluluk") },
           ]}
         />
       </div>
       {tab === "stops" ? (
         <StopList pattern={pattern} closed={notice?.closed ?? false} />
-      ) : (
+      ) : tab === "times" ? (
         <Timetable variants={variants} pattern={pattern} onPick={show} />
+      ) : (
+        <div className="scroll">
+          <CrowdChart line={line.id} />
+        </div>
       )}
     </div>
   );
@@ -120,11 +140,12 @@ function StopList({ pattern, closed }: { pattern: Pattern; closed: boolean }) {
   const buses = useMemo(() => running(pattern, trips, now), [pattern, trips, Math.floor(now / 60)]);
   return (
     <div className="scroll">
-      {!!pattern.bands[service].length && <p className="hint">Kesin kalkış saati yok; saatler yaklaşık.</p>}
+      {!!pattern.bands[service].length && <p className="hint">{t("Kesin kalkış saati yok; saatler yaklaşık.")}</p>}
       {!trips.length && !closed && (
         <Notice>
-          Bu güzergâhta {SERVICE_NAMES[service].toLocaleLowerCase("tr")} sefer yok. Aşağıdaki gün
-          seçiminden başka güne bakabilirsin.
+          {t("Bu güzergâhta {day} sefer yok. Aşağıdaki gün seçiminden başka güne bakabilirsin.", {
+            day: lower(serviceName(service)),
+          })}
         </Notice>
       )}
       <ol className="stops">
@@ -197,8 +218,10 @@ function Timetable(props: { variants: Pattern[]; pattern: Pattern; onPick: (p: P
     return (
       <div className="scroll">
         <p className="hint">
-          {props.pattern.from} kalkışlı, {SERVICE_NAMES[service].toLocaleLowerCase("tr")}. Kesin saat
-          yok, sıklık bilgisi var.
+          {t("{stop} kalkışlı, {day}. Kesin saat yok, sıklık bilgisi var.", {
+            stop: props.pattern.from,
+            day: lower(serviceName(service)),
+          })}
         </p>
         <table className="bands">
           <tbody>
@@ -207,7 +230,7 @@ function Timetable(props: { variants: Pattern[]; pattern: Pattern; onPick: (p: P
                 <th scope="row">
                   {hhmm(first)} – {hhmm(last)}
                 </th>
-                <td>{minutes(every)} dakikada bir</td>
+                <td>{t("{n} dakikada bir", { n: minutes(every) })}</td>
               </tr>
             ))}
           </tbody>
@@ -219,14 +242,14 @@ function Timetable(props: { variants: Pattern[]; pattern: Pattern; onPick: (p: P
   if (!hours.length)
     return (
       <div className="scroll">
-        <Notice>Bu yönde {SERVICE_NAMES[service].toLocaleLowerCase("tr")} sefer yok.</Notice>
+        <Notice>{t("Bu yönde {day} sefer yok.", { day: lower(serviceName(service)) })}</Notice>
       </div>
     );
   return (
     <div className="scroll">
       <p className="hint">
-        {props.pattern.from} durağından kalkış, {SERVICE_NAMES[service].toLocaleLowerCase("tr")}.
-        {mixed && " Soluk saatler başka güzergâhtan gider."}
+        {t("{stop} kalkışlı, {day}.", { stop: props.pattern.from, day: lower(serviceName(service)) })}
+        {mixed && ` ${t("Soluk saatler başka güzergâhtan gider.")}`}
       </p>
       <table className="timetable">
         <tbody>
@@ -242,7 +265,7 @@ function Timetable(props: { variants: Pattern[]; pattern: Pattern; onPick: (p: P
                     data-next={t === next || undefined}
                     data-other={t.p !== props.pattern || undefined}
                     title={t.p.note || undefined}
-                    aria-label={`${hhmm(t.start)} seferini haritada izle`}
+                    aria-label={translate("{time} seferini haritada izle", { time: hhmm(t.start) })}
                     onClick={() => {
                       if (t.p !== props.pattern) props.onPick(t.p);
                       clock.seek(t.start);
@@ -263,6 +286,6 @@ function Timetable(props: { variants: Pattern[]; pattern: Pattern; onPick: (p: P
 export const LineSkeleton = ({ id }: { id: string }) => (
   <div className="line-head">
     <LineSign id={id} to="…" />
-    <p className="facts">Yükleniyor</p>
+    <p className="facts">{t("Yükleniyor")}</p>
   </div>
 );

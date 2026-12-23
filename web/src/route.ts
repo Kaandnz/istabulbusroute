@@ -7,6 +7,8 @@ export type Route =
   | { view: "line"; id: string; pattern: number | null }
   | { view: "stop"; id: number }
   | { view: "place"; id: string }
+  | { view: "reach"; at: LatLon | null }
+  | { view: "board"; id: number }
   | { view: "plan"; from: LatLon | null; to: LatLon | null };
 
 const point = (text: string | undefined): LatLon | null => {
@@ -20,6 +22,8 @@ function parse(hash: string): Route {
   if (view === "hat" && a) return { view: "line", id: a, pattern: b ? Number(b) : null };
   if (view === "durak" && Number(a)) return { view: "stop", id: Number(a) };
   if (view === "yer" && a) return { view: "place", id: a };
+  if (view === "erisim") return { view: "reach", at: point(a) };
+  if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
   return { view: "home" };
 }
@@ -32,6 +36,10 @@ export function href(route: Route): string {
       return `#/durak/${route.id}`;
     case "place":
       return `#/yer/${encodeURIComponent(route.id)}`;
+    case "reach":
+      return `#/erisim/${text(route.at)}`;
+    case "board":
+      return `#/ekran/${route.id}`;
     case "plan":
       return `#/yol/${text(route.from)}/${text(route.to)}`;
     default:

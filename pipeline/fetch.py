@@ -286,6 +286,98 @@ def fetch_metro(check_only: bool) -> dict:
         return known
 
 
+# Trafik hızı ve biniş sayısı için dolu olduğu görülen birer hafta içi, cumartesi ve pazar.
+# Aylık dosyalar yüzlerce MB; yalnızca bu günlerin satırları sorulup özetlenir.
+TRAFFIC_RESOURCE = "57cb067b-1a0b-460b-8342-7884bd4537e8"
+TRAFFIC_DAYS = {"0": "2025-01-15", "6": "2025-01-18", "7": "2025-01-19"}
+RIDERSHIP_RESOURCE = "4546fb79-e598-4dc7-888b-626361110e37"
+RIDERSHIP_DAYS = {"0": "2024-09-04", "6": "2024-09-07", "7": "2024-09-08"}
+PAGE = 32000
+
+
+def _rows(resource: str, filters: dict, fields: str, offset: int = 0) -> dict:
+    query = urllib.parse.urlencode(
+        {
+            "resource_id": resource,
+            "filters": json.dumps(filters),
+            "fields": fields,
+            "sort": "_id",
+            "limit": PAGE,
+            "offset": offset,
+        }
+    )
+    for attempt in range(4):
+        try:
+            with _open(f"{CKAN}/datastore_search?{query}", timeout=90) as resp:
+                return json.loads(_read(resp))["result"]
+        except (OSError, ValueError):
+            if attempt == 3:
+                raise
+            time.sleep(3 * (attempt + 1))
+    raise AssertionError
+
+
+def _once(source: str, version: str, check_only: bool, make) -> dict:
+    """Geçmiş bir güne ait, değişmeyecek özet: bir kez çekilir."""
+    dest = RAW / source / version / "data.json"
+    is_new = not dest.exists()
+    if is_new and not check_only:
+        data = make()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    return {"source": source, "version": version, "new": is_new, "path": str(dest)}
+
+
+def fetch_traffic(check_only: bool) -> dict:
+    """Yaklaşık 1 km'lik hücrelerde saatlik ortalama hız: {gün: {geohash: [24 hız]}}."""
+
+    def make() -> dict:
+        jobs = [(day, hour) for day in TRAFFIC_DAYS for hour in range(24)]
+        out: dict[str, dict[str, list]] = {day: {} for day in TRAFFIC_DAYS}
+
+        def ask(job):
+            day, hour = job
+            when = f"{TRAFFIC_DAYS[day]} {hour:02d}:00:00"
+            return _rows(TRAFFIC_RESOURCE, {"DATE_TIME": when}, "GEOHASH,AVERAGE_SPEED")["records"]
+
+        with ThreadPoolExecutor(4) as pool:
+            for (day, hour), rows in zip(jobs, pool.map(ask, jobs)):
+                for r in rows:
+                    cell = out[day].setdefault(r["GEOHASH"], [None] * 24)
+                    cell[hour] = int(float(r["AVERAGE_SPEED"]))
+        return out
+
+    return _once("traffic", "2025-01", check_only, make)
+
+
+def fetch_ridership(check_only: bool) -> dict:
+    """Hat başına saatlik biniş: {gün: {tür: {hat: [24 biniş]}}}."""
+
+    def make() -> dict:
+        fields = "road_type,line_name,transition_hour,number_of_passage"
+        out: dict[str, dict] = {day: {} for day in RIDERSHIP_DAYS}
+
+        def add(day: str, rows: list[dict]) -> None:
+            for r in rows:
+                kind = out[day].setdefault(r["road_type"] or "", {})
+                hours = kind.setdefault((r["line_name"] or "").strip(), [0] * 24)
+                hours[int(r["transition_hour"])] += int(r["number_of_passage"])
+
+        for day, date in RIDERSHIP_DAYS.items():
+            filters = {"transition_date": date}
+            first = _rows(RIDERSHIP_RESOURCE, filters, fields)
+            add(day, first["records"])
+            with ThreadPoolExecutor(4) as pool:
+                pages = range(PAGE, first["total"], PAGE)
+                for page in pool.map(
+                    lambda at: _rows(RIDERSHIP_RESOURCE, filters, fields, at)["records"], pages
+                ):
+                    add(day, page)
+        return out
+
+    return _once("ridership", "2024-09", check_only, make)
+
+
 def fetch_all(check_only: bool = False) -> list[dict]:
     with ThreadPoolExecutor(6) as pool:
         jobs = [
@@ -299,7 +391,7 @@ def fetch_all(check_only: bool = False) -> list[dict]:
         ]
         jobs.append(pool.submit(fetch_osm, "osm-bus-routes", OSM_QUERY, check_only))
         jobs.append(pool.submit(fetch_osm, "osm-places", OSM_PLACES_QUERY, check_only))
-        jobs.append(pool.submit(fetch_metro, check_only))
+        jobs += [pool.submit(f, check_only) for f in (fetch_metro, fetch_traffic, fetch_ridership)]
         return [job.result() for job in jobs]
 
 

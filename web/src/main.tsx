@@ -17,3 +17,6 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
+
+// Telefona yüklenebilirlik ve çevrimdışı çalışma; geliştirme sunucusunda eski dosya sunmasın.
+if (import.meta.env.PROD && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");

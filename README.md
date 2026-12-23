@@ -4,11 +4,18 @@
 kaçta geçtiğini haritada gösterir.
 
 - **Hat seç:** rotası, durakları ve kalkış saatleri haritada açılır.
-- **Nereden nereye:** iki nokta arasında aktarmasız veya tek aktarmayla giden araçlar saatleriyle
-  listelenir. Mahalle, ilçe, durak, istasyon veya iskele adı yazabilir ya da haritaya dokunabilirsin.
+- **Nereden nereye:** iki nokta arasında en çok iki aktarmayla giden araçlar saatleri ve ücretiyle
+  listelenir. Mahalle, ilçe, durak, istasyon veya iskele adı yazabilir, haritaya dokunabilir ya da
+  konumunu kullanabilirsin. Varış saatine, az yürümeye, az aktarmaya veya asansöre göre aranabilir.
+- **Nereye ulaşırım:** bir noktadan 15, 30, 45 ve 60 dakikada varılan yerler haritaya yayılır.
+- **Yolculuğu izle:** kamera seçtiğin yolculuğu baştan sona takip eder.
 - **Mahalleni yaz:** oradan geçen hatları ve yakın durakları gör.
 - **Araçları süz:** yalnızca vapur, yalnızca raylı sistem... Harita ve arama aynı seçimi kullanır.
-- **Saati sar:** o saatte tarifeye göre yolda olan bütün araçlar haritada akar.
+- **Saati sar:** o saatte tarifeye göre yolda olan bütün araçlar haritada akar; istersen 24 saati
+  video olarak kaydet.
+- **Durak ekranı:** bir durağı tam ekran LED tabelaya çevirir.
+- Ev, iş ve favoriler yalnızca tarayıcında saklanır. Arayüz Türkçe ve İngilizce; telefona
+  yüklenebilir ve son bakılan hatlar internetsiz de açılır.
 
 ## Kurulum
 
@@ -38,20 +45,33 @@ Sonra http://localhost:8000 adresini aç. Arayüzü geliştirirken ayrıca `npm 
 | Metro duyuruları | Metro İstanbul servisi | 10 dakikada bir |
 | Vapur, Marmaray, minibüs, dolmuş, F2, F3 | İBB toplu ulaşım GTFS | **2024**; daha yenisi yayımlanmadı |
 | M11 | `pipeline/manual_lines.json` | Elle girildi, sıklık Vikipedi'den |
+| Ücretler | [TUHİM tarifesi](https://tuhim.ibb.gov.tr/media/27490/2027ucretler.pdf), `pipeline/fares.json` | 20 Temmuz 2026'dan geçerli; zam gelince dosya elle yenilenir |
+| Saatlik trafik | İBB trafik yoğunluğu | Ocak 2025'ten birer gün |
+| Doluluk | İBB saatlik biniş | Eylül 2024'ten birer gün |
+| Trafik indeksi, asansör arızası | İBB ve Metro İstanbul servisleri | 5-10 dakikada bir |
 
 2024'ten beri kalkmış hatları göstermemek için vapur, minibüs ve dolmuş hatları İBB'nin güncel hat
 çizimleriyle karşılaştırılır; çizimi kalmamış olan alınmaz.
 
 ## Bilmen gerekenler
 
-- **Saatler yaklaşık.** İETT dosyasında sadece ilk ve son durağın saati var; aradakiler mesafeye
-  göre hesaplanır ve sabit ~22 km/s hıza denk gelir, yani trafik yok. Metroda da ara istasyonlar
-  hattın ortalama hızından bulunur.
+- **Saatler yaklaşık.** İETT dosyasında sadece ilk ve son durağın saati var ve günün her saatinde
+  aynı ~22 km/s hıza denk gelir. Süreler, güzergâhın geçtiği yerlerin o saatteki olağan hızına göre
+  uzatılır veya kısaltılır; sürenin %60'ının trafikten etkilendiği varsayılır. O günkü kaza ya da
+  yağmuru bilmez. Metroda ara istasyonlar hattın ortalama hızından bulunur.
+- **Ücretler** ilk binişten sonraki 120 dakikada aktarma indirimiyle hesaplanır. Bölgesel hatlarda
+  "en çok" yazar; tarifede bulunamayan vapur varsa tutarın yanında `+` olur. Kişiye özel deniz
+  aktarması indirimi hesaba katılmaz.
+- **Doluluk** hattın kendi en yoğun saatine oranıdır, araç başına yolcu değildir.
+- **Asansör:** kaynakta bilgisi girilmemiş istasyonlar "yok" sayılmaz, "doğrulanmadı" sayılır.
 - **`~` işaretli saatler** kesin tarife değil, "10 dakikada bir" gibi sıklıktan türetilmiştir.
 - **Dolmuş süreleri** kaynakta trafiksiz 40 km/s varsayılmış; burada 24 km/s kullanılır.
 - **Haritadaki araçlar canlı konum değil,** tarifeye göre olmaları gereken yerdir.
-- Aktarmalı yolculuk ancak aktarmasızdan en az 5 dakika erken vardırıyorsa gösterilir. Aktarmada
-  yürümeye ek 2 dakika pay bırakılır. Birden fazla aktarma aranmaz.
+- Her aktarma ancak en az 5 dakika erken vardırıyorsa gösterilir ve yürümeye ek 2 dakika pay
+  bırakılır. En çok iki aktarma aranır; uzak yolculuklarda onda bir kadar en iyi seçenek
+  kaçabilir.
+- **Canlı otobüs konumu yok.** İETT servisi her istekte kullanıcı adı ve şifre istiyor
+  (`AuthHeader`); erişim İBB'den alınmalı.
 - Otobüs çizgileri, duraklar OpenStreetMap yollarına oturtularak çıkarılır. Yolu bulunamayan
   kısımlar (uzunluğun yaklaşık %1,5'i, çoğu kırsal) kesik çizgiyle gösterilir.
 

@@ -1,15 +1,18 @@
 import { useMemo, useState } from "react";
 import type { Index } from "../api";
-import { distance, number, placeKind, SERVICE_NAMES, towardsText, useClock } from "../format";
-import { GROUP_NAMES, GROUPS, groupOfLine, lineOf } from "../lines";
+import { distance, number, placeKind, serviceName, towardsText, useClock } from "../format";
+import { lower, t, useLang } from "../i18n";
+import { GROUPS, groupName, groupOfLine, lineOf } from "../lines";
 import { go, href } from "../route";
 import type { Around, Place } from "../types";
+import { SaveBar } from "./extras";
 import { Badge, GroupIcon, Icon, Notice, StopMark } from "./ui";
 
 const LINES = 12;
 
 /** Mahalle, semt veya ilçe: oradan geçen hatlar ve yürüme mesafesindeki duraklar. */
 export function PlacePanel({ place, around, index }: { place: Place; around: Around; index: Index }) {
+  useLang();
   const { service } = useClock();
   const [opened, setOpened] = useState<string | null>(null);
   const inside = useMemo(
@@ -33,31 +36,35 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
         <p>{placeKind(place)}</p>
         <div className="actions">
           <button type="button" onClick={() => go({ view: "plan", from: here, to: null })}>
-            Buradan git
+            {t("Buradan git")}
           </button>
           <button type="button" onClick={() => go({ view: "plan", from: null, to: here })}>
-            Buraya gel
+            {t("Buraya gel")}
+          </button>
+          <button type="button" className="wide" onClick={() => go({ view: "reach", at: here })}>
+            {t("Buradan bir saatte nereye ulaşırım")}
           </button>
         </div>
+        <SaveBar id={`place:${place.id}`} place={{ ...here, name: place.name }} />
       </div>
       <div className="scroll">
         <h2>
-          {place.kind === "ilçe" ? "Merkezinden" : "Yakınından"} geçen hatlar,{" "}
-          {SERVICE_NAMES[service].toLocaleLowerCase("tr")}
+          {place.kind === "ilçe" ? t("Merkezinden geçen hatlar") : t("Yakınından geçen hatlar")},{" "}
+          {lower(serviceName(service))}
         </h2>
         {around.lines.length ? (
           groups.map(({ g, lines }) => (
             <div key={g} className="group-row" data-group={g}>
-              <span title={GROUP_NAMES[g]}>
+              <span title={groupName(g)}>
                 <GroupIcon group={g} />
-                <span className="sr">{GROUP_NAMES[g]}</span>
+                <span className="sr">{groupName(g)}</span>
               </span>
               {g === "ferry" ? (
                 <ul>
                   {lines.map(([id, trips]) => (
                     <li key={id}>
                       <a href={href({ view: "line", id, pattern: null })}>{lineOf(id).name}</a>
-                      <small>{number.format(trips)} sefer</small>
+                      <small>{t("{n} sefer", { n: number.format(trips) })}</small>
                     </li>
                   ))}
                 </ul>
@@ -67,14 +74,14 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
                     <a
                       key={id}
                       href={href({ view: "line", id, pattern: null })}
-                      title={`${lineOf(id).name}, günde ${number.format(trips)} sefer`}
+                      title={`${lineOf(id).name}, ${t("günde {n} sefer", { n: number.format(trips) })}`}
                     >
                       <Badge id={id} />
                     </a>
                   ))}
                   {lines.length > LINES && (
                     <button type="button" className="chip-more" onClick={() => setOpened(opened === g ? null : g)}>
-                      {opened === g ? "Daha az" : `${lines.length - LINES} hat daha`}
+                      {opened === g ? t("Daha az") : t("{n} hat daha", { n: lines.length - LINES })}
                     </button>
                   )}
                 </div>
@@ -82,9 +89,9 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
             </div>
           ))
         ) : (
-          <Notice>Bu gün buradan geçen araç yok. Aşağıdan başka gün seçebilirsin.</Notice>
+          <Notice>{t("Bu gün buradan geçen araç yok. Aşağıdan başka gün seçebilirsin.")}</Notice>
         )}
-        <h2>Yakın durak, istasyon ve iskeleler</h2>
+        <h2>{t("Yakın durak, istasyon ve iskeleler")}</h2>
         <ul className="rows">
           {around.stops.slice(0, 14).map(({ id, walk }) => {
             const s = index.stopById.get(id);
@@ -97,7 +104,7 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
                       {s.name}
                       <small>
                         {s.towards && `${towardsText(s.towards)}, `}
-                        {s.lineCount} hat
+                        {t("{n} hat", { n: s.lineCount })}
                       </small>
                     </span>
                     <span className="row-side">{distance(walk)}</span>
@@ -109,7 +116,7 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
         </ul>
         {inside.length > 0 && (
           <>
-            <h2>{place.name} mahalleleri ve semtleri</h2>
+            <h2>{t("{name} mahalleleri ve semtleri", { name: place.name })}</h2>
             <ul className="rows">
               {inside.map((p) => (
                 <li key={p.id}>
@@ -118,7 +125,7 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
                       <Icon name="pin" />
                     </span>
                     <span className="row-main">{p.name}</span>
-                    <span className="row-side">{p.kind}</span>
+                    <span className="row-side">{t(p.kind)}</span>
                   </a>
                 </li>
               ))}

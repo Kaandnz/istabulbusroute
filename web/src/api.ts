@@ -16,6 +16,7 @@ import type {
   StopInfo,
 } from "./types";
 import { registerLines } from "./lines";
+import type { Prefer } from "./settings";
 
 export class NotFound extends Error {}
 
@@ -36,7 +37,7 @@ export interface Index {
 
 type RawIndex = {
   lines: [string, string, string, LineInfo["mode"], string, string, string, string, number][];
-  stops: [number, string, string, number, number, number, StopInfo["kind"]][];
+  stops: [number, string, string, number, number, number, StopInfo["kind"], 0 | 1 | null][];
   places: [string, string, string, string, number, number][];
 };
 
@@ -56,7 +57,7 @@ export async function loadIndex(): Promise<Index> {
     }),
   );
   registerLines(lines);
-  const stops = raw.stops.map(([id, name, towards, lat, lon, lineCount, kind]) => ({
+  const stops = raw.stops.map(([id, name, towards, lat, lon, lineCount, kind, lift]) => ({
     id,
     name,
     towards,
@@ -64,6 +65,7 @@ export async function loadIndex(): Promise<Index> {
     lon,
     lineCount,
     kind,
+    lift,
   }));
   const places = raw.places.map(([id, name, kind, district, lat, lon]) => ({
     id,
@@ -95,6 +97,21 @@ export const loadStop = (id: number, day: Service, signal?: AbortSignal) =>
 export const loadAround = (at: LatLon, day: Service, signal?: AbortSignal) =>
   get<Around>(`/api/around?lat=${at.lat}&lon=${at.lon}&day=${day}`, signal);
 
+/** Bir saat içinde varılan duraklar ve geçen saniye. */
+export const loadReach = (
+  at: LatLon,
+  when: number,
+  day: Service,
+  groups: ReadonlySet<Group>,
+  stepfree: boolean,
+  signal?: AbortSignal,
+) =>
+  get<{ stops: [number, number][] }>(
+    `/api/reach?lat=${at.lat}&lon=${at.lon}&at=${Math.floor(when)}&day=${day}` +
+      `&modes=${[...groups].join(",")}&stepfree=${stepfree}`,
+    signal,
+  );
+
 /** Sunucu her güzergâhın çizgisini bir kez yollar; burada kullanan parçalara dağıtılır. */
 interface RawPlan {
   options: (Omit<PlanOption, "legs"> & { legs: Omit<PlanLeg, "shape">[] })[];
@@ -108,11 +125,13 @@ export async function loadPlan(
   b: LatLon,
   day: Service,
   groups: ReadonlySet<Group>,
+  prefer: Prefer,
+  stepfree: boolean,
   signal?: AbortSignal,
 ): Promise<Plan> {
   const raw = await get<RawPlan>(
     `/api/plan?from_lat=${a.lat}&from_lon=${a.lon}&to_lat=${b.lat}&to_lon=${b.lon}&day=${day}` +
-      `&modes=${[...groups].join(",")}`,
+      `&modes=${[...groups].join(",")}&prefer=${prefer}&stepfree=${stepfree}`,
     signal,
   );
   return {

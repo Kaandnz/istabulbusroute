@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { clock, DAY_SECONDS } from "../clock";
-import { hhmm, number, SERVICE_NAMES, useClock } from "../format";
+import { hhmm, number, serviceName, useClock } from "../format";
+import { t, useLang } from "../i18n";
 import { activeCounts, countActive, type Network } from "../map/network";
 import { daylight } from "../map/sun";
 import { useModes } from "../modes";
@@ -10,7 +11,8 @@ import { Icon, ModeToggles, Segmented } from "./ui";
 const BUCKET = 600;
 const RATES = [60, 300, 900];
 
-export function TimeDock({ net }: { net: Network | null }) {
+export function TimeDock({ net, onVideo }: { net: Network | null; onVideo: () => void }) {
+  useLang();
   const { service, live, rate } = useClock();
   const groups = useModes();
   const now = clock.now();
@@ -49,15 +51,15 @@ export function TimeDock({ net }: { net: Network | null }) {
   const active = net ? countActive(net, service, now, groups) : null;
   const pointed = hover ?? 0;
   return (
-    <section className="dock" aria-label="Saat">
+    <section className="dock" aria-label={t("Saat")}>
       <div className="dock-clock">
         <time>{hhmm(now)}</time>
         <div className="dock-buttons">
           <button
             type="button"
             className="play"
-            aria-label={playing ? "Normal hıza dön" : "Zamanı hızlandır"}
-            title={playing ? "Normal hıza dön" : "Zamanı hızlandır"}
+            aria-label={playing ? t("Normal hıza dön") : t("Zamanı hızlandır")}
+            title={playing ? t("Normal hıza dön") : t("Zamanı hızlandır")}
             onClick={() => clock.setRate(playing ? 1 : speed)}
           >
             <Icon name={playing ? "pause" : "play"} />
@@ -65,17 +67,20 @@ export function TimeDock({ net }: { net: Network | null }) {
           <button
             type="button"
             className="speed"
-            title="Hızı değiştir"
+            title={t("Hızı değiştir")}
             onClick={() => {
               const next = RATES[(RATES.indexOf(speed) + 1) % RATES.length];
               setSpeed(next);
               if (playing) clock.setRate(next);
             }}
           >
-            {speed / 60} dk/sn
+            {t("{n} dk/sn", { n: speed / 60 })}
           </button>
           <button type="button" className="now" aria-pressed={live} onClick={() => clock.goLive()}>
-            Şimdi
+            {t("Şimdi")}
+          </button>
+          <button type="button" className="film" aria-label={t("Günü video yap")} title={t("Günü video yap")} onClick={onVideo}>
+            <Icon name="camera" />
           </button>
         </div>
       </div>
@@ -84,16 +89,16 @@ export function TimeDock({ net }: { net: Network | null }) {
           <p className="dock-count">
             {active != null && (
               <>
-                <b>{number.format(active)}</b> araç yolda <small>tarifeye göre</small>
+                <b>{number.format(active)}</b> {t("araç yolda")} <small>{t("tarifeye göre")}</small>
               </>
             )}
           </p>
           <ModeToggles />
           <Segmented<Service>
-            label="Gün"
+            label={t("Gün")}
             value={service}
             onChange={(s) => clock.setService(s)}
-            options={([0, 6, 7] as const).map((s) => ({ value: s, label: SERVICE_NAMES[s] }))}
+            options={([0, 6, 7] as const).map((s) => ({ value: s, label: serviceName(s) }))}
           />
         </div>
         <div
@@ -117,14 +122,14 @@ export function TimeDock({ net }: { net: Network | null }) {
             max={DAY_SECONDS - 60}
             step={60}
             value={Math.floor(now / 60) * 60}
-            aria-label="Günün saati"
-            aria-valuetext={`${hhmm(now)}, ${active ?? 0} araç yolda`}
+            aria-label={t("Günün saati")}
+            aria-valuetext={`${hhmm(now)}, ${active ?? 0} ${t("araç yolda")}`}
             onChange={(e) => clock.seek(Number(e.target.value))}
           />
           {hover != null && net && (
             <output className="chart-tip" style={{ left: `${(pointed / DAY_SECONDS) * 100}%` }}>
               <b>{hhmm(pointed)}</b> {number.format(counts[Math.min(counts.length - 1, Math.floor(pointed / BUCKET))])}{" "}
-              araç
+              {t("araç")}
             </output>
           )}
         </div>

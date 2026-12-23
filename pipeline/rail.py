@@ -189,6 +189,8 @@ def load_rail(
             stops[sid] = Stop(
                 sid, s["FunctionalCode"] or "", s["Description"].strip(), f"{code} istasyonu",
                 float(detail["Latitude"]), float(detail["Longitude"]), "rail",
+                # Tramvay durakları yol seviyesinde; asansör olmaması engel değildir.
+                None if mode in ("tram", "cable") else int(detail["Lift"] or 0),
             )  # fmt: skip
         for d in data["directions"][str(raw["Id"])]:
             start, end = (x.strip() for x in d["DirectionName"].split("->"))

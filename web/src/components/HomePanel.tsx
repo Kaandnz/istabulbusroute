@@ -1,9 +1,12 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { Index } from "../api";
 import { fold, kindRank, number, placeKind, score, searchAreas, type SearchNames, towardsText } from "../format";
-import { GROUP_NAMES, GROUP_OF, GROUPS, MODE_NAMES } from "../lines";
+import { getLang, locale, setLang, t, tx, useLang } from "../i18n";
+import { GROUP_OF, GROUPS, groupName, labelOf, modeName } from "../lines";
+import { useLive } from "../live";
 import { useModes } from "../modes";
 import { href } from "../route";
+import { useSettings } from "../settings";
 import type { Group, LineInfo, LineNotice, Meta } from "../types";
 import { Alert, Badge, Icon, Notice, StopMark } from "./ui";
 
@@ -20,6 +23,7 @@ export function HomePanel(props: {
   notices: LineNotice[];
 }) {
   const { index, names, meta } = props;
+  const lang = useLang();
   const active = useModes();
   const [text, setText] = useState("");
   const query = useDeferredValue(fold(text));
@@ -32,7 +36,7 @@ export function HomePanel(props: {
         s: Math.max(
           score(fold(l.code), query) * 2,
           score(fold(l.name), query),
-          score(fold(MODE_NAMES[l.mode]), query),
+          score(fold(modeName(l.mode)), query),
         ),
       }))
       .filter((x) => x.s > 0)
@@ -59,7 +63,7 @@ export function HomePanel(props: {
             .slice(0, 8)
             .map((x) => x.stop);
     return { lines, stops, areas: searchAreas(index.places, names, query) };
-  }, [query, index, names]);
+  }, [query, index, names, lang]);
 
   const groups = useMemo(() => {
     const out = Object.fromEntries(GROUPS.map((g) => [g, [] as LineInfo[]])) as Record<Group, LineInfo[]>;
@@ -71,13 +75,13 @@ export function HomePanel(props: {
   const stopsFirst = !/\d/.test(query);
   const lineList = found && found.lines.length > 0 && (
     <section>
-      <h2>Hatlar</h2>
+      <h2>{t("Hatlar")}</h2>
       <LineRows lines={found.lines} />
     </section>
   );
   const stopList = found && found.stops.length > 0 && (
     <section>
-      <h2>Durak, istasyon ve iskeleler</h2>
+      <h2>{t("Durak, istasyon ve iskeleler")}</h2>
       <ul className="rows">
         {found.stops.map((s) => (
           <li key={s.id}>
@@ -87,7 +91,7 @@ export function HomePanel(props: {
                 {s.name}
                 {s.towards && <small>{towardsText(s.towards)}</small>}
               </span>
-              <span className="row-side">{s.lineCount} hat</span>
+              <span className="row-side">{t("{n} hat", { n: s.lineCount })}</span>
             </a>
           </li>
         ))}
@@ -103,8 +107,8 @@ export function HomePanel(props: {
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Mahalle, durak, iskele veya hat"
-          aria-label="Mahalle, ilçe, durak, istasyon, iskele veya hat ara"
+          placeholder={t("Mahalle, durak, iskele veya hat")}
+          aria-label={t("Mahalle, ilçe, durak, istasyon, iskele veya hat ara")}
           autoComplete="off"
           spellCheck={false}
         />
@@ -112,7 +116,7 @@ export function HomePanel(props: {
       <div className="scroll">
         {found && found.areas.length > 0 && (
           <section>
-            <h2>Mahalle ve ilçeler</h2>
+            <h2>{t("Mahalle ve ilçeler")}</h2>
             <ul className="rows">
               {found.areas.map((p) => (
                 <li key={p.id}>
@@ -131,10 +135,11 @@ export function HomePanel(props: {
         {stopsFirst ? stopList : lineList}
         {stopsFirst ? lineList : stopList}
         {found && !found.lines.length && !found.stops.length && !found.areas.length && (
-          <Notice>“{text.trim()}” için mahalle, durak veya hat bulunamadı.</Notice>
+          <Notice>{t("“{text}” için mahalle, durak veya hat bulunamadı.", { text: text.trim() })}</Notice>
         )}
         {!found && (
           <>
+            <Favorites index={index} />
             {props.notices.map((n) => (
               <a key={n.line} className="brief" href={href({ view: "line", id: n.line, pattern: null })}>
                 <Alert>
@@ -146,7 +151,7 @@ export function HomePanel(props: {
               (g) =>
                 active.has(g) && (
                   <section key={g}>
-                    <h2>{g === "rail" ? "Metro, tramvay ve Marmaray" : "Metrobüs"}</h2>
+                    <h2>{g === "rail" ? t("Metro, tramvay ve Marmaray") : t("Metrobüs")}</h2>
                     <div className="chips open">
                       {[...groups[g]].sort(byCode).map((l) => (
                         <a key={l.id} href={href({ view: "line", id: l.id, pattern: null })}>
@@ -168,6 +173,45 @@ export function HomePanel(props: {
   );
 }
 
+/** Yıldızlanan hat, durak ve mahalleler. */
+function Favorites({ index }: { index: Index }) {
+  const { favorites } = useSettings();
+  const rows = favorites.flatMap((key) => {
+    const [kind, ...rest] = key.split(":");
+    const id = rest.join(":");
+    if (kind === "line") {
+      const line = index.lines.find((l) => l.id === id);
+      return line
+        ? [{ key, to: href({ view: "line", id, pattern: null }), mark: <Badge id={id} />, name: line.name || labelOf(line) }]
+        : [];
+    }
+    if (kind === "stop") {
+      const stop = index.stopById.get(Number(id));
+      return stop ? [{ key, to: href({ view: "stop", id: stop.id }), mark: <StopMark kind={stop.kind} />, name: stop.name }] : [];
+    }
+    const place = index.placeById.get(id);
+    return place
+      ? [{ key, to: href({ view: "place", id }), mark: <span className="area-mark"><Icon name="pin" /></span>, name: place.name }]
+      : [];
+  });
+  if (!rows.length) return null;
+  return (
+    <section>
+      <h2>{t("Favoriler")}</h2>
+      <ul className="rows">
+        {rows.map((r) => (
+          <li key={r.key}>
+            <a className="row" href={r.to}>
+              {r.mark}
+              <span className="row-main">{r.name}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 const order = (g: Group) => ["rail", "metrobus", "ferry", "bus", "minibus"].indexOf(g);
 
 function GroupList({ group, lines }: { group: Group; lines: LineInfo[] }) {
@@ -175,12 +219,12 @@ function GroupList({ group, lines }: { group: Group; lines: LineInfo[] }) {
   return (
     <section>
       <h2>
-        {group === "ferry" ? "En sık vapurlar" : group === "bus" ? "En sık otobüsler" : GROUP_NAMES[group]}
+        {group === "ferry" ? t("En sık vapurlar") : group === "bus" ? t("En sık otobüsler") : groupName(group)}
       </h2>
       <LineRows lines={lines.slice(0, count)} />
       {lines.length > count && (
         <button type="button" className="more" onClick={() => setCount(count + 20)}>
-          {number.format(lines.length - count)} hat daha
+          {t("{n} hat daha", { n: number.format(lines.length - count) })}
         </button>
       )}
     </section>
@@ -194,8 +238,8 @@ const LineRows = ({ lines }: { lines: LineInfo[] }) => (
         <a className="row" href={href({ view: "line", id: l.id, pattern: null })}>
           <Badge id={l.id} />
           <span className="row-main">{l.name}</span>
-          <span className="row-side" title="Hafta içi sefer sayısı, iki yön">
-            {number.format(l.weekdayTrips)} sefer
+          <span className="row-side" title={t("Hafta içi sefer sayısı, iki yön")}>
+            {t("{n} sefer", { n: number.format(l.weekdayTrips) })}
           </span>
         </a>
       </li>
@@ -207,58 +251,79 @@ const day = (yyyymmdd: string) => {
   const s = yyyymmdd.replaceAll("-", "");
   return new Date(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
 };
-const dateText = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
+const dateText = {
+  format: (d: Date) => d.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" }),
+};
 
 function DataNote({ meta }: { meta: Meta }) {
+  useLang();
+  const { traffic } = useLive();
   const to = day(meta.timetable_to);
   const expired = to.getTime() + 86400_000 < Date.now();
   const c = meta.changes;
   const changed = c && c.added.length + c.removed.length + c.rerouted.length > 0;
   return (
     <footer className="data-note">
+      <p className="note-row">
+        {traffic && <span>{t("Trafik şu an {n}/100", { n: traffic.value })}</span>}
+        <button type="button" onClick={() => setLang(getLang() === "tr" ? "en" : "tr")}>
+          {getLang() === "tr" ? "English" : "Türkçe"}
+        </button>
+      </p>
       <details>
         <summary>
           {expired
-            ? `Otobüs tarifesinin süresi ${dateText.format(to)} tarihinde doldu`
-            : "Saatler tarifeden, trafik yok. Hangi tarife?"}
+            ? t("Otobüs tarifesinin süresi {date} tarihinde doldu", { date: dateText.format(to) })
+            : t("Saatler tarifeden, canlı değil. Hangi tarife?")}
         </summary>
         <ul>
           <li>
-            <b>Otobüs, metrobüs:</b> İETT, {dateText.format(day(meta.timetable_from))}. Ara duraklar
-            yaklaşık.
+            <b>{t("Otobüs, metrobüs")}:</b>{" "}
+            {t("İETT, {date}. Süreler saatin olağan trafiğine göre düzeltildi.", {
+              date: dateText.format(day(meta.timetable_from)),
+            })}
           </li>
           <li>
-            <b>Metro, tramvay:</b> Metro İstanbul, {dateText.format(day(meta.metro_from))}. Ara
-            istasyonlar yaklaşık.
+            <b>{t("Metro, tramvay")}:</b>{" "}
+            {t("Metro İstanbul, {date}. Ara istasyonlar yaklaşık.", { date: dateText.format(day(meta.metro_from)) })}
           </li>
           <li>
-            <b>Vapur, Marmaray, minibüs, dolmuş:</b> İBB'nin 2024 tarifesi; daha yenisi yayımlanmadı.
+            <b>{t("Vapur, Marmaray, minibüs, dolmuş")}:</b>{" "}
+            {t("İBB'nin 2024 tarifesi; daha yenisi yayımlanmadı.")}
           </li>
-          <li>Yeni dosya yayımlanınca kendiliğinden güncellenir.</li>
+          <li>{t("Yeni dosya yayımlanınca kendiliğinden güncellenir.")}</li>
         </ul>
       </details>
       {changed && (
         <details>
           <summary>
-            Son güncellemede {c.added.length} hat eklendi, {c.removed.length} hat kalktı,{" "}
-            {c.rerouted.length} güzergâh değişti
+            {t("Son güncellemede {added} hat eklendi, {removed} hat kalktı, {changed} güzergâh değişti", {
+              added: c.added.length,
+              removed: c.removed.length,
+              changed: c.rerouted.length,
+            })}
           </summary>
           <ul>
             {c.added.map((x) => (
               <li key={`+${x.line}`}>
-                <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || "Vapur"}</a> eklendi:{" "}
-                {x.name}
+                {tx("{line} eklendi", {
+                  line: <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || t("Vapur")}</a>,
+                })}
+                : {x.name}
               </li>
             ))}
             {c.removed.map((x) => (
               <li key={`-${x.line}`}>
-                {x.code || "Vapur"} kalktı: {x.name}
+                {t("{line} kalktı", { line: x.code || t("Vapur") })}: {x.name}
               </li>
             ))}
             {c.rerouted.map((x) => (
               <li key={`~${x.line}`}>
-                <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || "Vapur"}</a>:{" "}
-                {x.added_stops.length} yeni, {x.removed_stops.length} kalkan durak
+                <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || t("Vapur")}</a>:{" "}
+                {t("{added} yeni, {removed} kalkan durak", {
+                  added: x.added_stops.length,
+                  removed: x.removed_stops.length,
+                })}
               </li>
             ))}
           </ul>

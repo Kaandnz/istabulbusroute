@@ -32,6 +32,7 @@ class Stop:
     lat: float | None
     lon: float | None
     kind: str = "bus"  # bus, rail, ferry, minibus: haritadaki ve aramadaki simgesi
+    lifts: int | None = None  # istasyondaki asansör sayısı; bilinmiyorsa None
 
 
 @dataclass
