@@ -4,7 +4,7 @@ import type { LatLon } from "./types";
 
 export type Route =
   | { view: "home" }
-  | { view: "line"; code: string; pattern: number | null }
+  | { view: "line"; id: string; pattern: number | null }
   | { view: "stop"; id: number }
   | { view: "place"; id: string }
   | { view: "plan"; from: LatLon | null; to: LatLon | null };
@@ -17,7 +17,7 @@ const text = (p: LatLon | null) => (p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}
 
 function parse(hash: string): Route {
   const [view, a, b] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
-  if (view === "hat" && a) return { view: "line", code: a, pattern: b ? Number(b) : null };
+  if (view === "hat" && a) return { view: "line", id: a, pattern: b ? Number(b) : null };
   if (view === "durak" && Number(a)) return { view: "stop", id: Number(a) };
   if (view === "yer" && a) return { view: "place", id: a };
   if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
@@ -27,7 +27,7 @@ function parse(hash: string): Route {
 export function href(route: Route): string {
   switch (route.view) {
     case "line":
-      return `#/hat/${encodeURIComponent(route.code)}${route.pattern != null ? `/${route.pattern}` : ""}`;
+      return `#/hat/${encodeURIComponent(route.id)}${route.pattern != null ? `/${route.pattern}` : ""}`;
     case "stop":
       return `#/durak/${route.id}`;
     case "place":

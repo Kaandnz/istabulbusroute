@@ -2,8 +2,10 @@ import { Fragment, useEffect, useId, useMemo, useState } from "react";
 import type { Index } from "../api";
 import { clock } from "../clock";
 import {
+  atStop,
   distance,
   hhmm,
+  kindName,
   minutes,
   placeKind,
   placeTitle,
@@ -15,9 +17,11 @@ import {
   useClock,
   wait,
 } from "../format";
+import { groupOfLine, labelOf, lineOf } from "../lines";
+import { useModes } from "../modes";
 import { href } from "../route";
-import { isMetrobus, type Journey, type LatLon, type Plan, type PlanOption } from "../types";
-import { Badge, Icon, Notice, Segmented } from "./ui";
+import type { Journey, LatLon, Plan, PlanOption, PlanStop, StopInfo } from "../types";
+import { Badge, Icon, ModeToggles, Notice, Segmented, StopMark, tone } from "./ui";
 
 export type End = "from" | "to";
 const PAGE = 25;
@@ -67,19 +71,25 @@ export function PlanPanel(props: {
             <Icon name="swap" />
           </button>
         </div>
+        <ModeToggles compact />
       </div>
       {from && to ? (
         plan ? (
-          <Results key={`${from.lat}${from.lon}${to.lat}${to.lon}`} plan={plan} onSelect={props.onSelect} />
+          <Results
+            key={`${from.lat}${from.lon}${to.lat}${to.lon}`}
+            plan={plan}
+            stops={props.index.stopById}
+            onSelect={props.onSelect}
+          />
         ) : props.failed ? (
-          <Notice>Otobüsler aranamadı. Bağlantını kontrol edip noktayı yeniden seç.</Notice>
+          <Notice>Yolculuk aranamadı. Bağlantını kontrol edip noktayı yeniden seç.</Notice>
         ) : (
-          <p className="hint pad">Otobüsler aranıyor…</p>
+          <p className="hint pad">Yolculuklar aranıyor…</p>
         )
       ) : (
         <p className="hint pad">
           Mahalleni, ilçeni veya durağını yaz; istersen haritaya dokun. İki noktayı da seçince
-          otobüsler saatleriyle burada çıkar.
+          yolculuklar saatleriyle burada çıkar.
         </p>
       )}
     </>
@@ -90,7 +100,8 @@ interface Suggestion extends LatLon {
   key: string;
   name: string;
   detail: string;
-  area: boolean;
+  /** Yer ise null, durak ise türü. */
+  kind: StopInfo["kind"] | null;
 }
 
 function PlaceField(props: {
@@ -113,12 +124,12 @@ function PlaceField(props: {
     const areas = searchAreas(index.places, names, text, 5);
     const stops = searchStopGroups(index.stops, names, text, areas.length ? 5 : 8);
     return [
-      ...areas.map((p) => ({ key: p.id, name: p.name, detail: placeKind(p), area: true, lat: p.lat, lon: p.lon })),
+      ...areas.map((p) => ({ key: p.id, name: p.name, detail: placeKind(p), kind: null, lat: p.lat, lon: p.lon })),
       ...stops.map((s) => ({
         key: `${s.name}${s.lat}`,
         name: s.name,
-        detail: `durak, ${s.lineCount} hat`,
-        area: false,
+        detail: `${kindName(s.kind)}, ${s.lineCount} hat`,
+        kind: s.kind,
         lat: s.lat,
         lon: s.lon,
       })),
@@ -183,12 +194,12 @@ function PlaceField(props: {
                 pick(i);
               }}
             >
-              {p.area ? (
+              {p.kind ? (
+                <StopMark kind={p.kind} />
+              ) : (
                 <span className="area-mark">
                   <Icon name="pin" />
                 </span>
-              ) : (
-                <span className="stop-mark" />
               )}
               <span>{p.name}</span>
               <small>{p.detail}</small>
@@ -203,10 +214,17 @@ function PlaceField(props: {
 
 const leave = (j: Journey) => j.times[0];
 const arrive = (j: Journey) => j.times[j.times.length - 1];
+/** D31'in üç ayrı güzergâhı veya beş vapur hattı süzgeçte tek rozettir. */
+const badgeKey = (lineId: string) => {
+  const line = lineOf(lineId);
+  return `${line.mode}/${labelOf(line)}`;
+};
 const keyOf = (j: Journey) => `${j.option}-${j.times[0]}`;
 
-function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) => void }) {
+function Results(props: { plan: Plan; stops: Map<number, StopInfo>; onSelect: (option: number) => void }) {
+  const { plan, stops, onSelect } = props;
   const { service } = useClock();
+  const allModes = useModes().size === 5;
   const now = clock.now();
   const minute = Math.floor(now / 60);
   const [line, setLine] = useState<string | null>(null);
@@ -222,19 +240,23 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
   }, [plan]);
 
   const lines = useMemo(() => {
-    const count = new Map<string, number>();
+    const count = new Map<string, { id: string; n: number }>();
     for (const j of plan.journeys) {
       if (directOnly && !isDirect(j)) continue;
-      for (const leg of plan.options[j.option].legs) count.set(leg.line, (count.get(leg.line) ?? 0) + 1);
+      for (const leg of plan.options[j.option].legs) {
+        const seen = count.get(badgeKey(leg.line));
+        if (seen) seen.n++;
+        else count.set(badgeKey(leg.line), { id: leg.line, n: 1 });
+      }
     }
-    return [...count].sort((a, b) => b[1] - a[1]);
+    return [...count].sort((a, b) => b[1].n - a[1].n);
   }, [plan, directOnly]);
 
   const shown = useMemo(() => {
     const list = plan.journeys.filter(
       (j) =>
         (!directOnly || isDirect(j)) &&
-        (!line || plan.options[j.option].legs.some((leg) => leg.line === line)),
+        (!line || plan.options[j.option].legs.some((leg) => badgeKey(leg.line) === line)),
     );
     if (wholeDay) return list;
     return list
@@ -254,8 +276,10 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
     return (
       <Notice>
         {plan.otherDays
-          ? `Bu yolda ${today} otobüs yok ama başka günlerde var. Günü aşağıdan değiştirebilirsin.`
-          : "Bu iki nokta arasında en çok bir aktarmayla giden otobüs yok. Ana caddeye daha yakın bir nokta seçmeyi deneyebilirsin."}
+          ? `Bu yolda ${today} sefer yok ama başka günlerde var. Günü aşağıdan değiştirebilirsin.`
+          : allModes
+            ? "Bu iki nokta arasında en çok bir aktarmayla gidilemiyor. İstasyona veya ana caddeye daha yakın bir nokta seçmeyi deneyebilirsin."
+            : "Seçtiğin araçlarla, en çok bir aktarmayla gidilemiyor. Yukarıdan kapalı araçları açmayı dene."}
       </Notice>
     );
 
@@ -278,18 +302,18 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
           />
         )}
         <div className="chips" role="group" aria-label="Hatta göre süz">
-          {lines.map(([code, n]) => (
+          {lines.map(([key, { id, n }]) => (
             <button
-              key={code}
+              key={key}
               type="button"
-              title={`Günde ${n} yolculuk`}
-              aria-pressed={line === code}
+              aria-label={`${labelOf(lineOf(id))}, günde ${n} yolculuk`}
+              aria-pressed={line === key}
               onClick={() => {
-                setLine(line === code ? null : code);
+                setLine(line === key ? null : key);
                 setLimit(PAGE);
               }}
             >
-              <Badge code={code} dim={line !== null && line !== code} />
+              <Badge id={id} dim={line !== null && line !== key} />
             </button>
           ))}
         </div>
@@ -297,11 +321,11 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
       <div className="scroll">
         <h2>
           {wholeDay ? "Bütün gün" : `${hhmm(now)} sonrası`}
-          {!kinds.direct && ", tek aktarmayla (aktarmasız otobüs yok)"}
+          {!kinds.direct && ", tek aktarmayla (aktarmasız yok)"}
         </h2>
-        {!shown.length && <Notice>Bugün bu saatten sonra otobüs kalmadı.</Notice>}
+        {!shown.length && <Notice>Bugün bu saatten sonra sefer kalmadı.</Notice>}
         {!wholeDay && nextIn >= 2 * 3600 && (
-          <p className="hint">Sıradaki otobüse {Math.floor(nextIn / 3600)} saatten fazla var.</p>
+          <p className="hint">Sıradaki sefere {Math.floor(nextIn / 3600)} saatten fazla var.</p>
         )}
         <ul className="rows trips">
           {shown.slice(0, limit).map((j) => (
@@ -309,6 +333,7 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
               key={keyOf(j)}
               journey={j}
               option={plan.options[j.option]}
+              stops={stops}
               open={j === current}
               onOpen={() => setPicked(keyOf(j))}
             />
@@ -334,24 +359,46 @@ function Results({ plan, onSelect }: { plan: Plan; onSelect: (option: number) =>
   );
 }
 
-function JourneyRow(props: { journey: Journey; option: PlanOption; open: boolean; onOpen: () => void }) {
+function JourneyRow(props: {
+  journey: Journey;
+  option: PlanOption;
+  stops: Map<number, StopInfo>;
+  open: boolean;
+  onOpen: () => void;
+}) {
   const { journey: j, open } = props;
   const { legs, walks } = props.option;
   const last = legs.length - 1;
+  const at = (stop: PlanStop, suffix: "to" | "at") => {
+    const [name, rest] = atStop(stop.name, props.stops.get(stop.id)?.kind ?? "bus", suffix);
+    return (
+      <>
+        <b>{name}</b>
+        {rest}
+      </>
+    );
+  };
+  const loose = legs.some((leg) => leg.loose);
   return (
     <li data-open={open || undefined}>
       <button type="button" className="trip" onClick={props.onOpen} aria-expanded={open}>
         <span className="span-times">
-          <time>{hhmm(leave(j))}</time>
+          <time>
+            {legs[0].loose && "~"}
+            {hhmm(leave(j))}
+          </time>
           <i />
-          <time>{hhmm(arrive(j))}</time>
+          <time>
+            {loose && "~"}
+            {hhmm(arrive(j))}
+          </time>
         </span>
         <span className="row-side">{span(leave(j), arrive(j))} dk</span>
         <span className="trip-lines">
           {legs.map((leg, i) => (
             <Fragment key={leg.pattern}>
               {i > 0 && <Icon name="next" />}
-              <Badge code={leg.line} />
+              <Badge id={leg.line} />
             </Fragment>
           ))}
           <small>
@@ -363,7 +410,7 @@ function JourneyRow(props: { journey: Journey; option: PlanOption; open: boolean
         <ol className="legs">
           <li data-leg="walk">
             <span>
-              <b>{legs[0].board.name}</b> durağına yürü
+              {at(legs[0].board, "to")} yürü
             </span>
             <small>{distance(walks[0].distance)}</small>
           </li>
@@ -372,26 +419,29 @@ function JourneyRow(props: { journey: Journey; option: PlanOption; open: boolean
             const next = legs[i + 1];
             return (
               <Fragment key={leg.pattern}>
-                <li data-leg="ride" data-metro={isMetrobus(leg.line) || undefined}>
+                <li data-leg="ride" className="themed" style={tone(leg.line)}>
                   <span>
                     <time>{hhmm(j.times[i * 2])}</time>{" "}
-                    <a href={href({ view: "line", code: leg.line, pattern: leg.pattern })}>{leg.line}</a> ile{" "}
-                    {leg.headsign} yönüne, {leg.stopCount} durak
+                    <a href={href({ view: "line", id: leg.line, pattern: leg.pattern })}>{labelOf(lineOf(leg.line))}</a>{" "}
+                    ile {leg.headsign} yönüne, {leg.stopCount}{" "}
+                    {{ rail: "istasyon", ferry: "iskele" }[groupOfLine(leg.line) as string] ?? "durak"}
                   </span>
                   <small>{span(j.times[i * 2], off)} dk</small>
                 </li>
                 {next && (
                   <li data-leg="walk">
                     <span>
-                      <time>{hhmm(off)}</time> <b>{leg.alight.name}</b> durağında in
+                      <time>{hhmm(off)}</time> {at(leg.alight, "at")} in
                       {next.board.id !== leg.alight.id && (
                         <>
-                          , {next.board.name === leg.alight.name ? (
+                          , {props.stops.get(next.board.id)?.kind === "rail" ? (
+                            <>
+                              <b>{labelOf(lineOf(next.line))}</b> peronuna
+                            </>
+                          ) : next.board.name === leg.alight.name ? (
                             "aynı adlı öbür durağa"
                           ) : (
-                            <>
-                              <b>{next.board.name}</b> durağına
-                            </>
+                            at(next.board, "to")
                           )}{" "}
                           yürü ({distance(walks[i + 1].distance)})
                         </>
@@ -405,7 +455,7 @@ function JourneyRow(props: { journey: Journey; option: PlanOption; open: boolean
           })}
           <li data-leg="walk">
             <span>
-              <time>{hhmm(arrive(j))}</time> <b>{legs[last].alight.name}</b> durağında in, yürü
+              <time>{hhmm(arrive(j))}</time> {at(legs[last].alight, "at")} in, yürü
             </span>
             <small>{distance(walks[last + 1].distance)}</small>
           </li>

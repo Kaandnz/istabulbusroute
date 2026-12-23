@@ -3,14 +3,16 @@ import { clock, DAY_SECONDS } from "../clock";
 import { hhmm, number, SERVICE_NAMES, useClock } from "../format";
 import { activeCounts, countActive, type Network } from "../map/network";
 import { daylight } from "../map/sun";
+import { useModes } from "../modes";
 import type { Service } from "../types";
-import { Icon, Segmented } from "./ui";
+import { Icon, ModeToggles, Segmented } from "./ui";
 
 const BUCKET = 600;
 const RATES = [60, 300, 900];
 
 export function TimeDock({ net }: { net: Network | null }) {
   const { service, live, rate } = useClock();
+  const groups = useModes();
   const now = clock.now();
   const chart = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -18,12 +20,12 @@ export function TimeDock({ net }: { net: Network | null }) {
   const [speed, setSpeed] = useState(RATES[1]);
 
   const { area, line, counts, peak } = useMemo(() => {
-    const counts = net ? activeCounts(net, service, BUCKET) : new Uint16Array(DAY_SECONDS / BUCKET);
+    const counts = net ? activeCounts(net, service, BUCKET, groups) : new Uint16Array(DAY_SECONDS / BUCKET);
     const peak = Math.max(1, ...counts);
     const y = (i: number) => (40 - (counts[i % counts.length] / peak) * 36).toFixed(2);
     const points = Array.from({ length: counts.length + 1 }, (_, i) => `${i},${y(i)}`).join("L");
     return { line: `M${points}`, area: `M0,40L${points}L${counts.length},40Z`, counts, peak };
-  }, [net, service]);
+  }, [net, service, groups]);
 
   // Grafiğin arkasındaki gece-gündüz: haritanın o saatte alacağı ışık.
   const sky = useMemo(() => {
@@ -44,7 +46,7 @@ export function TimeDock({ net }: { net: Network | null }) {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const active = net ? countActive(net, service, now) : null;
+  const active = net ? countActive(net, service, now, groups) : null;
   const pointed = hover ?? 0;
   return (
     <section className="dock" aria-label="Saat">
@@ -82,14 +84,11 @@ export function TimeDock({ net }: { net: Network | null }) {
           <p className="dock-count">
             {active != null && (
               <>
-                <b>{number.format(active)}</b> otobüs yolda <small>tarifeye göre</small>
+                <b>{number.format(active)}</b> araç yolda <small>tarifeye göre</small>
               </>
             )}
           </p>
-          <p className="legend">
-            <span data-kind="bus">Otobüs</span>
-            <span data-kind="metro">Metrobüs</span>
-          </p>
+          <ModeToggles />
           <Segmented<Service>
             label="Gün"
             value={service}
@@ -119,13 +118,13 @@ export function TimeDock({ net }: { net: Network | null }) {
             step={60}
             value={Math.floor(now / 60) * 60}
             aria-label="Günün saati"
-            aria-valuetext={`${hhmm(now)}, ${active ?? 0} otobüs yolda`}
+            aria-valuetext={`${hhmm(now)}, ${active ?? 0} araç yolda`}
             onChange={(e) => clock.seek(Number(e.target.value))}
           />
           {hover != null && net && (
             <output className="chart-tip" style={{ left: `${(pointed / DAY_SECONDS) * 100}%` }}>
               <b>{hhmm(pointed)}</b> {number.format(counts[Math.min(counts.length - 1, Math.floor(pointed / BUCKET))])}{" "}
-              otobüs
+              araç
             </output>
           )}
         </div>

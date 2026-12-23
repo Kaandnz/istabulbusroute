@@ -1,14 +1,10 @@
 .map-root {
-  --map-bus: #cf1f2e;
-  --map-metro: #006d9c;
   --map-ink: #14242c;
   --map-paper: #ffffff;
-  --map-on-bus: #ffffff;
 }
 .map-root[data-map-light="night"] {
   --map-ink: #e8eef0;
   --map-paper: #111a20;
-  --map-on-bus: #140d00;
 }
 
 .map-root .maplibregl-canvas:focus-visible {
@@ -66,12 +62,7 @@
   flex: none;
   padding: 2px 7px;
   border-radius: 4px;
-  background: var(--map-bus);
-  color: var(--map-on-bus);
   font: 600 15px/1.25 "Barlow Semi Condensed", Barlow, system-ui, sans-serif;
-}
-.map-tip b[data-metro="true"] {
-  background: var(--map-metro);
 }
 .map-tip b:empty {
   display: none;

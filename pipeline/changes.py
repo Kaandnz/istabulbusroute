@@ -42,8 +42,10 @@ def _snapshot(folder: Path) -> dict:
     db = _open(folder)
     try:
         lines = {
-            code: {"name": name, "trips": trips}
-            for code, name, trips in db.execute("SELECT code, name, weekday_trips FROM lines")
+            lid: {"code": code, "name": name, "trips": trips}
+            for lid, code, name, trips in db.execute(
+                "SELECT id, code, name, weekday_trips FROM lines"
+            )
         }
         # Güzergâh değişikliğini, her yönde en çok sefer yapan güzergâhın duraklarından anla.
         stop_names = dict(db.execute("SELECT id, name FROM stops"))
@@ -62,6 +64,10 @@ def _snapshot(folder: Path) -> dict:
         db.close()
 
 
+def _entry(lid: str, line: dict) -> dict:
+    return {"line": lid, "code": line["code"], "name": line["name"]}
+
+
 def compare(old: Path, new: Path) -> dict:
     a, b = _snapshot(old), _snapshot(new)
     added = sorted(set(b["lines"]) - set(a["lines"]))
@@ -78,6 +84,7 @@ def compare(old: Path, new: Path) -> dict:
             rerouted.append(
                 {
                     "line": code,
+                    "code": x["code"],
                     "removed_stops": sorted(a["stops"].get(s, str(s)) for s in gone),
                     "added_stops": sorted(b["stops"].get(s, str(s)) for s in came),
                 }
@@ -87,8 +94,8 @@ def compare(old: Path, new: Path) -> dict:
     return {
         "from": old.name,
         "to": new.name,
-        "added": [{"line": c, "name": b["lines"][c]["name"]} for c in added],
-        "removed": [{"line": c, "name": a["lines"][c]["name"]} for c in removed],
+        "added": [_entry(c, b["lines"][c]) for c in added],
+        "removed": [_entry(c, a["lines"][c]) for c in removed],
         "rerouted": rerouted,
         "retimed": retimed,
     }

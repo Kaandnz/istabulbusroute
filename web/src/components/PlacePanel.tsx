@@ -1,16 +1,17 @@
 import { useMemo, useState } from "react";
 import type { Index } from "../api";
 import { distance, number, placeKind, SERVICE_NAMES, towardsText, useClock } from "../format";
+import { GROUP_NAMES, GROUPS, groupOfLine, lineOf } from "../lines";
 import { go, href } from "../route";
 import type { Around, Place } from "../types";
-import { Badge, Icon, Notice } from "./ui";
+import { Badge, GroupIcon, Icon, Notice, StopMark } from "./ui";
 
-const LINES = 24;
+const LINES = 12;
 
 /** Mahalle, semt veya ilçe: oradan geçen hatlar ve yürüme mesafesindeki duraklar. */
 export function PlacePanel({ place, around, index }: { place: Place; around: Around; index: Index }) {
   const { service } = useClock();
-  const [allLines, setAllLines] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
   const inside = useMemo(
     () =>
       place.kind === "ilçe"
@@ -21,7 +22,9 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
     [place, index],
   );
   const here = { lat: place.lat, lon: place.lon };
-  const lines = allLines ? around.lines : around.lines.slice(0, LINES);
+  const groups = GROUPS.map((g) => ({ g, lines: around.lines.filter(([id]) => groupOfLine(id) === g) }))
+    .filter((x) => x.lines.length)
+    .sort((a, b) => Number(b.g === "rail") - Number(a.g === "rail"));
 
   return (
     <>
@@ -43,26 +46,45 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
           {SERVICE_NAMES[service].toLocaleLowerCase("tr")}
         </h2>
         {around.lines.length ? (
-          <div className="chips open">
-            {lines.map(([code, name, trips]) => (
-              <a
-                key={code}
-                href={href({ view: "line", code, pattern: null })}
-                title={`${name}, günde ${number.format(trips)} sefer`}
-              >
-                <Badge code={code} />
-              </a>
-            ))}
-            {around.lines.length > LINES && (
-              <button type="button" className="chip-more" onClick={() => setAllLines(!allLines)}>
-                {allLines ? "Daha az" : `${around.lines.length - LINES} hat daha`}
-              </button>
-            )}
-          </div>
+          groups.map(({ g, lines }) => (
+            <div key={g} className="group-row" data-group={g}>
+              <span title={GROUP_NAMES[g]}>
+                <GroupIcon group={g} />
+                <span className="sr">{GROUP_NAMES[g]}</span>
+              </span>
+              {g === "ferry" ? (
+                <ul>
+                  {lines.map(([id, trips]) => (
+                    <li key={id}>
+                      <a href={href({ view: "line", id, pattern: null })}>{lineOf(id).name}</a>
+                      <small>{number.format(trips)} sefer</small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="chips open">
+                  {(opened === g ? lines : lines.slice(0, LINES)).map(([id, trips]) => (
+                    <a
+                      key={id}
+                      href={href({ view: "line", id, pattern: null })}
+                      title={`${lineOf(id).name}, günde ${number.format(trips)} sefer`}
+                    >
+                      <Badge id={id} />
+                    </a>
+                  ))}
+                  {lines.length > LINES && (
+                    <button type="button" className="chip-more" onClick={() => setOpened(opened === g ? null : g)}>
+                      {opened === g ? "Daha az" : `${lines.length - LINES} hat daha`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))
         ) : (
-          <Notice>Bu gün buradan geçen otobüs yok. Aşağıdan başka gün seçebilirsin.</Notice>
+          <Notice>Bu gün buradan geçen araç yok. Aşağıdan başka gün seçebilirsin.</Notice>
         )}
-        <h2>Yakın duraklar</h2>
+        <h2>Yakın durak, istasyon ve iskeleler</h2>
         <ul className="rows">
           {around.stops.slice(0, 14).map(({ id, walk }) => {
             const s = index.stopById.get(id);
@@ -70,7 +92,7 @@ export function PlacePanel({ place, around, index }: { place: Place; around: Aro
               s && (
                 <li key={id}>
                   <a className="row" href={href({ view: "stop", id })}>
-                    <span className="stop-mark" />
+                    <StopMark kind={s.kind} />
                     <span className="row-main">
                       {s.name}
                       <small>

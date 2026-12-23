@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from .journeys import WALK_DETOUR, Planner
+from .journeys import ALL_GROUPS, WALK_DETOUR, Planner
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "data" / "build"
@@ -31,9 +31,12 @@ class Dataset:
         self.stops = {
             row["id"]: dict(row)
             for row in self.db.execute(
-                "SELECT id, code, name, towards, lat, lon, line_count FROM stops"
+                "SELECT id, code, name, towards, lat, lon, line_count, kind FROM stops"
             )
         }
+        self.modes = dict(self.db.execute("SELECT id, mode FROM lines"))
+        # Kesin saati olmayan, "şu kadar dakikada bir" kalkan güzergâhlar
+        self.banded = {r[0] for r in self.db.execute("SELECT DISTINCT pattern_id FROM bands")}
         self.planner = Planner(self)
 
     @property
@@ -46,13 +49,14 @@ class Dataset:
 
     def index(self) -> dict:
         lines = self.db.execute(
-            "SELECT code, name, weekday_trips FROM lines ORDER BY weekday_trips DESC"
+            "SELECT id, code, name, mode, color, operator, source, note, weekday_trips"
+            " FROM lines ORDER BY weekday_trips DESC"
         )
         return {
             "lines": [list(r) for r in lines],
             "stops": [
                 [s["id"], s["name"], s["towards"], round(s["lat"], 6), round(s["lon"], 6),
-                 s["line_count"]]
+                 s["line_count"], s["kind"]]
                 for s in self.stops.values()
             ],
             "places": [
@@ -73,13 +77,13 @@ class Dataset:
         row = self.db.execute("SELECT shape FROM patterns WHERE id=?", (pattern_id,)).fetchone()
         return self._shape(row["shape"])
 
-    def line(self, code: str) -> dict | None:
-        info = self.db.execute("SELECT * FROM lines WHERE code=?", (code,)).fetchone()
+    def line(self, line_id: str) -> dict | None:
+        info = self.db.execute("SELECT * FROM lines WHERE id=?", (line_id,)).fetchone()
         if not info:
             return None
         patterns = []
         for p in self.db.execute(
-            "SELECT * FROM patterns WHERE line=? ORDER BY direction DESC, trip_count DESC", (code,)
+            "SELECT * FROM patterns WHERE line=? ORDER BY direction DESC, trip_count DESC", (line_id,)
         ).fetchall():
             stops = self.db.execute(
                 "SELECT stop_id, dist_m, frac, approx FROM pattern_stops"
@@ -92,9 +96,16 @@ class Dataset:
                 (p["id"],),
             ):
                 trips[service].append([start, duration])
+            bands: dict[int, list] = {s: [] for s in SERVICES}
+            for service, first, last, every in self.db.execute(
+                "SELECT service, first, last, every FROM bands WHERE pattern_id=? ORDER BY first",
+                (p["id"],),
+            ):
+                bands[service].append([first, last, every])
             patterns.append(
                 {
                     "id": p["id"],
+                    "bands": bands,
                     "direction": p["direction"],
                     "name": p["name"],
                     "note": p["note"],
@@ -119,13 +130,13 @@ class Dataset:
                     "trips": trips,
                 }
             )
-        return {"code": code, "name": info["name"], "patterns": patterns}
+        return {"id": line_id, "name": info["name"], "patterns": patterns}
 
     def stop(self, stop_id: int, service: int) -> dict | None:
         if stop_id not in self.stops:
             return None
         rows = self.db.execute(
-            """SELECT p.line, p.direction, ps.seq,
+            """SELECT p.id, p.line, p.direction, ps.seq,
                       CASE WHEN ps.seq < p.turn_seq THEN p.headsign ELSE p.last_stop END AS headsign,
                       (SELECT MAX(seq) FROM pattern_stops x WHERE x.pattern_id = p.id) AS last_seq,
                       CAST(t.start + t.duration * ps.frac AS INTEGER) AS time
@@ -137,7 +148,7 @@ class Dataset:
         ).fetchall()
         # Seferin bittiği durakta otobüse binilmez.
         departures = [
-            [r["time"], r["line"], r["direction"], r["headsign"]]
+            [r["time"], r["line"], r["direction"], r["headsign"], int(r["id"] in self.banded)]
             for r in rows
             if r["seq"] < r["last_seq"]
         ]
@@ -152,9 +163,8 @@ class Dataset:
                 break
         marks = ",".join("?" * len(near))
         lines = self.db.execute(
-            f"""SELECT p.line, l.name, COUNT(DISTINCT t.rowid) AS n
+            f"""SELECT p.line, COUNT(DISTINCT t.rowid) AS n
                 FROM pattern_stops ps JOIN patterns p ON p.id = ps.pattern_id
-                JOIN lines l ON l.code = p.line
                 JOIN trips t ON t.pattern_id = p.id AND t.service = ?
                 WHERE ps.stop_id IN ({marks}) GROUP BY p.line ORDER BY n DESC""",
             (service, *near),
@@ -167,8 +177,14 @@ class Dataset:
             ],
         }
 
-    def plan(self, a: tuple[float, float], b: tuple[float, float], service: int) -> dict:
-        return self.planner.plan(a, b, service)
+    def plan(
+        self,
+        a: tuple[float, float],
+        b: tuple[float, float],
+        service: int,
+        groups: frozenset[str] = ALL_GROUPS,
+    ) -> dict:
+        return self.planner.plan(a, b, service, groups)
 
 
 class Live:

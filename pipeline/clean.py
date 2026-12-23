@@ -31,11 +31,26 @@ class Stop:
     towards: str
     lat: float | None
     lon: float | None
+    kind: str = "bus"  # bus, rail, ferry, minibus: haritadaki ve aramadaki simgesi
+
+
+@dataclass
+class Line:
+    """Bir hat. `id` bütün türler içinde tektir: İETT'nin M5 otobüsü "M5", metro "metro:M5"."""
+
+    id: str
+    code: str
+    name: str
+    mode: str  # bus, metrobus, metro, tram, funicular, cable, train, ferry, minibus, dolmus
+    operator: str = "İETT"
+    color: str = ""  # resmî hat rengi, varsa
+    source: str = "iett"  # tarifenin nereden ve ne zamandan olduğu; arayüz buna göre uyarır
+    note: str = ""
 
 
 @dataclass
 class Pattern:
-    """Aynı durakları aynı sırayla geçen seferler."""
+    """Aynı durakları aynı sırayla geçen seferler. `line`, Line.id'dir."""
 
     route_id: str
     line: str
@@ -44,6 +59,9 @@ class Pattern:
     note: str
     stops: tuple[int, ...]
     trips: list[tuple[int, int, int]] = field(default_factory=list)  # (gün, kalkış sn, süre sn)
+    # Kesin saati olmayan hatlarda "şu saatler arası şu kadar dakikada bir": (gün, ilk, son, sn)
+    bands: list[tuple[int, int, int, int]] = field(default_factory=list)
+    shape: dict | None = None  # hazır çizgisi olanlarda; İETT'ninki yola oturtularak bulunur
 
 
 def fix_encoding(text: str) -> str:
@@ -74,6 +92,8 @@ def _title_word(word: str) -> str:
         return word
     if word in SMALL:
         return tr_lower(word)
+    if word == "RING":  # bazı kayıtlarda noktasız yazılmış
+        return "Ring"
     low = tr_lower(word)
     return {"i": "İ", "ı": "I"}.get(low[:1], low[:1].upper()) + low[1:]
 

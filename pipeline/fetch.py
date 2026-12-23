@@ -1,4 +1,5 @@
-"""Ham veriyi indirir: İETT GTFS (İBB Açık Veri), OpenStreetMap otobüs rotaları ve yer adları.
+"""Ham veriyi indirir: İBB Açık Veri'deki tarifeler ve hat çizgileri, OpenStreetMap yolları
+ve yer adları.
 
 Her kaynak, portaldaki son değişiklik tarihine göre kendi klasörüne iner:
     data/raw/<kaynak>/<tarih>/<dosya>
@@ -21,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 RAW = ROOT / "data" / "raw"
 
 CKAN = "https://data.ibb.gov.tr/api/3/action"
@@ -35,6 +37,34 @@ IETT_RESOURCES = {
     "trips": "7ff49bdd-b0d2-4a6e-9392-b598f77f5070",
     "stop_times": "80401c1c-c240-4a32-8f40-ef697100a681",
 }
+
+# Vapur, metro, Marmaray, minibüs ve dolmuş. Takvimi 2024'te bitiyor ama başka tarife yok.
+TRANSIT_RESOURCES = {
+    "agency": "42ae499d-ae9c-4906-ac5c-96e0c155e00b",
+    "calendar": "c84ca913-29ac-4f15-87cd-076aef3dccd6",
+    "frequencies": "a4c86ce6-64da-41e2-9584-5d83b5fb895c",
+    "routes": "36b554c7-cae0-4b7e-978f-fc6a43664e88",
+    "shapes": "83317085-aa56-41b0-9447-ea579567f2cb",
+    "stop_times": "ac646b83-3b6f-4ca2-afb4-9071ab44d9af",
+    "stops": "d1f7c258-bbc1-406f-9ab2-7a7c1797c673",
+    "trips": "dcee1700-e59f-4a5f-8009-f602045a4507",
+}
+
+# Tek GeoJSON dosyası olan veri setleri: kaynak adı -> portaldaki adı
+GEOJSON_PACKAGES = {
+    "minibus-lines": "minibus-hatlari-verisi",
+    "minibus-stops": "minibus-duraklari-verisi",
+    "dolmus-lines": "taksi-dolmus-hatlari-verisi",
+    "dolmus-stops": "taksi-dolmus-duraklari-verisi",
+    "ferry-lines": "deniz-ulasim-hatlari-vektor-verisi",
+    "ferry-stops": "deniz-ulasim-istasyonlari-vektor-verisi",
+    "rail-lines": "rayli-ulasim-hatlari-vektor-verisi",
+    "rail-stops": "rayli-sistem-istasyon-noktalari-verisi",
+}
+
+METRO_API = "https://api.ibb.gov.tr/MetroIstanbul/api/MetroMobile/V2"
+METRO_HOURS = range(4, 25)
+METRO_MAX_AGE_DAYS = 14  # hat ve duyurular her gün, saatlerin tamamı iki haftada bir
 
 OSM_BBOX = "40.80,27.95,41.60,29.95"
 OSM_MAX_AGE_DAYS = 7
@@ -90,14 +120,20 @@ def _download(url: str, dest: Path) -> int:
     return dest.stat().st_size
 
 
-def fetch_iett(name: str, check_only: bool) -> dict:
-    meta = resource_meta(IETT_RESOURCES[name])
-    ext = ".zip" if meta["url"].lower().endswith(".zip") else ".csv"
-    dest = RAW / f"iett-{name}" / meta["modified"] / f"{name}{ext}"
+def geojson_resource(package: str) -> str:
+    with _open(f"{CKAN}/package_show?id={package}") as resp:
+        resources = json.loads(_read(resp))["result"]["resources"]
+    return next(r["id"] for r in resources if r["format"].lower() == "geojson")
+
+
+def fetch_resource(source: str, name: str, resource_id: str, check_only: bool) -> dict:
+    meta = resource_meta(resource_id)
+    ext = Path(urllib.parse.urlparse(meta["url"]).path).suffix.lower() or ".csv"
+    dest = RAW / source / meta["modified"] / f"{name}{ext}"
     is_new = not dest.exists()
     if is_new and not check_only:
         _download(meta["url"], dest)
-    return {"source": f"iett-{name}", "version": meta["modified"], "new": is_new, "path": str(dest)}
+    return {"source": source, "version": meta["modified"], "new": is_new, "path": str(dest)}
 
 
 def fetch_osm(source: str, query: str, check_only: bool) -> dict:
@@ -138,11 +174,132 @@ def fetch_osm(source: str, query: str, check_only: bool) -> dict:
     }
 
 
+def _metro(path: str, body: dict | None = None) -> list:
+    """Servis bir saatlik pencere döndürür; ara sıra boş cevap verdiği için yeniden dener."""
+    for attempt in range(4):
+        try:
+            req = urllib.request.Request(
+                f"{METRO_API}/{path}",
+                data=json.dumps(body).encode() if body else None,
+                headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read()).get("Data") or []
+        except (OSError, ValueError):
+            if attempt == 3:
+                raise
+            time.sleep(1.5 * (attempt + 1))
+    return []
+
+
+def _next_day(weekday: int) -> dt.date:
+    """Tarifesi sorulacak yakın gün. 1 Ocak gibi sabit tatiller hafta içini yansıtmaz."""
+    day = dt.date.today() + dt.timedelta(1)
+    while day.weekday() != weekday or (day.month, day.day) in {(1, 1), (4, 23), (5, 1), (5, 19)}:
+        day += dt.timedelta(1)
+    return day
+
+
+def fetch_metro(check_only: bool) -> dict:
+    """Metro İstanbul: hatlar, istasyonlar, duyurular ve ilk istasyondan kalkış saatleri."""
+    source = "metro-istanbul"
+    folder = RAW / source
+    versions = sorted(folder.glob("*/data.json")) if folder.exists() else []
+    known = {"source": source, "new": False}
+    if versions:
+        known |= {"version": versions[-1].parent.name, "path": str(versions[-1])}
+    try:
+        lines = [
+            {k: x[k] for k in ("Id", "Name", "Color")} for x in _metro("GetLines") if x["IsActive"]
+        ]
+        with ThreadPoolExecutor(4) as pool:
+            directions = dict(
+                zip(
+                    (str(x["Id"]) for x in lines),
+                    pool.map(lambda x: _metro(f"GetDirectionById/{x['Id']}"), lines),
+                )
+            )
+        notices = [
+            {k: n[k] for k in ("LineId", "LineName", "Description", "UpdateDate")}
+            for n in _metro("GetServiceStatuses")
+            if n["IsActive"]
+        ]
+        # Her duyuruda bütün saatleri yeniden sorma; yalnızca kapanan veya açılan hat önemli.
+        closed = sorted(n["LineId"] for n in notices if "işletmeye kapalı" in n["Description"])
+        shape = json.dumps([lines, directions, closed], sort_keys=True)
+        if versions:
+            old = json.loads(versions[-1].read_text())
+            age = (dt.date.today() - dt.date.fromisoformat(old["fetched"])).days
+            if old["fingerprint"] == shape and age < METRO_MAX_AGE_DAYS:
+                return known
+        version = dt.datetime.now().strftime("%Y-%m-%dT%H%M%S")
+        dest = folder / version / "data.json"
+        if check_only:
+            return {"source": source, "version": version, "new": True, "path": str(dest)}
+        stations = _metro("GetStations")
+        dates = {"0": _next_day(2), "6": _next_day(5), "7": _next_day(6)}
+        first_of = {}
+        # Kalkış durağının numarası gerekiyor; ada göre eşleştirme rail.py'dekiyle aynı.
+        from rail import _sequence  # noqa: PLC0415
+
+        jobs = []
+        for line in lines:
+            mine = sorted((s for s in stations if s["LineId"] == line["Id"]), key=lambda s: s["Order"])
+            code = line["Name"].replace("\u200b", "").strip()
+            for d in directions[str(line["Id"])]:
+                start, end = (x.strip() for x in d["DirectionName"].split("->"))
+                first_of[d["DirectionId"]] = _sequence(code, mine, start, end)[0]["Id"]
+                jobs += [(d["DirectionId"], day, h) for day in dates for h in METRO_HOURS]
+
+        def ask(job):
+            direction, day, hour = job
+            when = f"{dates[day] + dt.timedelta(hour // 24)}T{hour % 24:02d}:00:00"
+            body = {
+                "BoardingStationId": first_of[direction],
+                "DirectionId": direction,
+                "DateTime": when,
+            }
+            found = _metro("GetTimeTable", body)
+            return found[0]["TimeInfos"]["Times"] if found and found[0].get("TimeInfos") else []
+
+        timetables: dict[str, dict[str, list[str]]] = {}
+        with ThreadPoolExecutor(5) as pool:
+            for (direction, day, _), times in zip(jobs, pool.map(ask, jobs)):
+                timetables.setdefault(str(direction), {}).setdefault(day, []).extend(times)
+        data = {
+            "fetched": dt.date.today().isoformat(),
+            "fingerprint": shape,
+            "lines": lines,
+            "stations": stations,
+            "directions": directions,
+            "notices": notices,
+            "timetables": timetables,
+        }
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(json.dumps(data, ensure_ascii=False))
+        return {"source": source, "version": version, "new": True, "path": str(dest)}
+    except OSError as err:
+        # Servis kapalıysa eldeki son tarife kullanılır; hiç yoksa kurulum yapılamaz.
+        if not versions:
+            raise
+        print(f"Metro İstanbul servisine ulaşılamadı ({err}); eldeki tarife kullanılıyor.")
+        return known
+
+
 def fetch_all(check_only: bool = False) -> list[dict]:
     with ThreadPoolExecutor(6) as pool:
-        jobs = [pool.submit(fetch_iett, name, check_only) for name in IETT_RESOURCES]
+        jobs = [
+            pool.submit(fetch_resource, f"{prefix}-{name}", name, rid, check_only)
+            for prefix, resources in (("iett", IETT_RESOURCES), ("transit", TRANSIT_RESOURCES))
+            for name, rid in resources.items()
+        ]
+        jobs += [
+            pool.submit(lambda s, p: fetch_resource(s, s, geojson_resource(p), check_only), s, p)
+            for s, p in GEOJSON_PACKAGES.items()
+        ]
         jobs.append(pool.submit(fetch_osm, "osm-bus-routes", OSM_QUERY, check_only))
         jobs.append(pool.submit(fetch_osm, "osm-places", OSM_PLACES_QUERY, check_only))
+        jobs.append(pool.submit(fetch_metro, check_only))
         return [job.result() for job in jobs]
 
 

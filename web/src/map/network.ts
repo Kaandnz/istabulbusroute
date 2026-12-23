@@ -1,6 +1,7 @@
 /** Tüm ağın çizgileri ve sefer kalkışları (network.bin) ile otobüs konumu hesabı. */
 
-import type { Service } from "../types";
+import { groupOfLine } from "../lines";
+import type { Group, Service } from "../types";
 
 const DAY = 86400;
 /** Süre oranı dosyada 0..65535 tamsayı. */
@@ -16,6 +17,7 @@ export interface TripTable {
 }
 
 export interface Network {
+  /** Hat kimlikleri. */
   codes: string[];
   codeIndex: Map<string, number>;
   /** Güzergâh -> `codes` sırası. */
@@ -46,6 +48,7 @@ export function parseNetwork(buffer: ArrayBuffer): Network {
     patterns: number;
     vertices: number;
     trips: Record<string, number>;
+    bands?: Record<string, number>;
     signs: string[];
     gaps: [number, number][];
   };
@@ -63,16 +66,64 @@ export function parseNetwork(buffer: ArrayBuffer): Network {
   const trips = {} as Record<Service, TripTable>;
   for (const key of Object.keys(header.trips).sort((a, b) => Number(a) - Number(b))) {
     const n = header.trips[key];
-    const table = { start: u32(n), duration: u32(n), pattern: u32(n), longest: 0 };
-    for (let i = 0; i < n; i++) {
-      if (table.duration[i] > table.longest) table.longest = table.duration[i];
-    }
+    const exact = { start: u32(n), duration: u32(n), pattern: u32(n) };
+    const table = mergeBands(exact, u32((header.bands?.[key] ?? 0) * 5));
     trips[Number(key) as Service] = table;
   }
   const codeIndex = new Map(header.codes.map((code, i) => [code, i]));
   const gap = new Uint8Array(header.vertices);
   for (const [a, b] of header.gaps) gap.fill(1, a, b + 1);
   return { codes: header.codes, codeIndex, lineOf, offsets, lonlat, vt, trips, signs: header.signs, gap };
+}
+
+/**
+ * "10 dakikada bir" kalkan hatları tek tek sefere açar ve saatli seferlerle birleştirir.
+ * Yüz binden fazla sefer kalkış saniyesine göre sayarak dizilir; karşılaştırmalı sıralamadan hızlı.
+ */
+function mergeBands(exact: Omit<TripTable, "longest">, bands: Uint32Array): TripTable {
+  let total = exact.start.length;
+  let latest = 0;
+  for (const start of exact.start) if (start > latest) latest = start;
+  for (let b = 0; b < bands.length; b += 5) {
+    const [first, last, every] = [bands[b], bands[b + 1], bands[b + 2]];
+    if (last <= first) continue;
+    total += Math.ceil((last - first) / every);
+    if (last > latest) latest = last;
+  }
+  // slot[s]: s saniyesinde kalkan ilk seferin tablodaki yeri.
+  const slot = new Uint32Array(latest + 2);
+  const eachBand = (visit: (start: number, band: number) => void) => {
+    for (let b = 0; b < bands.length; b += 5) {
+      for (let at = bands[b]; at < bands[b + 1]; at += bands[b + 2]) visit(at, b);
+    }
+  };
+  for (const start of exact.start) slot[start + 1]++;
+  eachBand((start) => slot[start + 1]++);
+  for (let i = 1; i < slot.length; i++) slot[i] += slot[i - 1];
+
+  const table: TripTable = {
+    start: new Uint32Array(total),
+    duration: new Uint32Array(total),
+    pattern: new Uint32Array(total),
+    longest: 0,
+  };
+  const put = (start: number, duration: number, pattern: number) => {
+    const i = slot[start]++;
+    table.start[i] = start;
+    table.duration[i] = duration;
+    table.pattern[i] = pattern;
+    if (duration > table.longest) table.longest = duration;
+  };
+  for (let i = 0; i < exact.start.length; i++) put(exact.start[i], exact.duration[i], exact.pattern[i]);
+  eachBand((start, b) => put(start, bands[b + 3], bands[b + 4]));
+  return table;
+}
+
+/** Seçili gruplardaki güzergâhlar; hepsi seçiliyse null. */
+function patternsIn(net: Network, groups?: ReadonlySet<Group>): Uint8Array | null {
+  if (!groups) return null;
+  const lines = net.codes.map((id) => (groups.has(groupOfLine(id)) ? 1 : 0));
+  return lines.every(Boolean) ? null : Uint8Array.from(net.lineOf, (line) => lines[line]);
 }
 
 /** `start` dizisinde `value`'dan büyük ilk elemanın sırası. */
@@ -87,13 +138,20 @@ export function upperBound(start: Uint32Array, value: number): number {
   return lo;
 }
 
-/** Günün her dilimi için, dilimin başında yolda olan otobüs sayısı. */
-export function activeCounts(net: Network, service: Service, bucketSeconds: number): Uint16Array {
+/** Günün her dilimi için, dilimin başında yolda olan araç sayısı. */
+export function activeCounts(
+  net: Network,
+  service: Service,
+  bucketSeconds: number,
+  groups?: ReadonlySet<Group>,
+): Uint16Array {
   const buckets = Math.ceil(DAY / bucketSeconds);
   const counts = new Uint16Array(buckets);
   const table = net.trips[service];
   if (!table) return counts;
+  const wanted = patternsIn(net, groups);
   for (let i = 0; i < table.start.length; i++) {
+    if (wanted && !wanted[table.pattern[i]]) continue;
     const end = table.start[i] + table.duration[i];
     for (let b = Math.ceil(table.start[i] / bucketSeconds); b * bucketSeconds < end; b++) {
       counts[b % buckets]++;
@@ -102,15 +160,22 @@ export function activeCounts(net: Network, service: Service, bucketSeconds: numb
   return counts;
 }
 
-export function countActive(net: Network, service: Service, t: number): number {
+export function countActive(
+  net: Network,
+  service: Service,
+  t: number,
+  groups?: ReadonlySet<Group>,
+): number {
   const table = net.trips[service];
   if (!table) return 0;
+  const wanted = patternsIn(net, groups);
   let count = 0;
   // Gece yarısını aşan seferler ertesi günün ilk saatlerinde de yolda görünür.
   for (let time = t; time <= t + DAY; time += DAY) {
     for (let i = upperBound(table.start, time) - 1; i >= 0; i--) {
       if (table.start[i] + table.longest <= time) break;
-      if (table.start[i] + table.duration[i] > time) count++;
+      if (table.start[i] + table.duration[i] <= time) continue;
+      if (!wanted || wanted[table.pattern[i]]) count++;
     }
   }
   return count;
@@ -163,6 +228,13 @@ export function headingAt(net: Network, pattern: number, segment: number): numbe
   return heading(lonlat[a * 2], lonlat[a * 2 + 1], lonlat[b * 2], lonlat[b * 2 + 1]);
 }
 
+/** Güzergâh başına bir hafta içi günündeki sefer sayısı. */
+export function weekdayTrips(net: Network): Uint32Array {
+  const counts = new Uint32Array(net.lineOf.length);
+  for (const p of net.trips[0].pattern) counts[p]++;
+  return counts;
+}
+
 /** Sokak parçaları ve her birinden bir hafta içi gününde geçen sefer sayısı. */
 export interface StreetFlows {
   count: number;
@@ -170,17 +242,17 @@ export interface StreetFlows {
   to: Float64Array;
   /** 0..1; sefer sayısının logaritmik ölçeği. */
   weight: Float32Array;
-  metro: Uint8Array;
 }
 
 /**
  * Aynı yolu kullanan güzergâhları tek çizgide toplar. Böylece yoğun koridorlar,
  * üst üste binen binlerce çizgiden değil, gerçek sefer sayısından belli olur.
  */
-export function streetFlows(net: Network, metroLine: Uint8Array): StreetFlows {
-  const perPattern = new Uint32Array(net.lineOf.length);
-  for (const p of net.trips[0].pattern) perPattern[p]++;
-
+export function streetFlows(
+  net: Network,
+  perPattern: Uint32Array,
+  wanted: (pattern: number) => boolean,
+): StreetFlows {
   const pointIds = new Map<number, number>();
   const pointId = (v: number) => {
     const x = Math.round((net.lonlat[v * 2] - 27) * 1e5);
@@ -194,10 +266,9 @@ export function streetFlows(net: Network, metroLine: Uint8Array): StreetFlows {
   const first: number[] = [];
   const second: number[] = [];
   const flow: number[] = [];
-  const metro: number[] = [];
   for (let p = 0; p < perPattern.length; p++) {
     const trips = perPattern[p];
-    if (!trips) continue;
+    if (!trips || !wanted(p)) continue;
     let previous = pointId(net.offsets[p]);
     for (let v = net.offsets[p] + 1; v < net.offsets[p + 1]; v++) {
       const id = pointId(v);
@@ -213,10 +284,8 @@ export function streetFlows(net: Network, metroLine: Uint8Array): StreetFlows {
         first.push(v - 1);
         second.push(v);
         flow.push(trips);
-        metro.push(metroLine[net.lineOf[p]]);
       } else {
         flow[known] += trips;
-        metro[known] |= metroLine[net.lineOf[p]];
       }
       previous = id;
     }
@@ -229,14 +298,12 @@ export function streetFlows(net: Network, metroLine: Uint8Array): StreetFlows {
   const top = Math.log(1500);
   // Yoğun yollar üstte kalsın diye az sefer geçenler önce çizilir.
   const order = Array.from(flow.keys()).sort((a, b) => flow[a] - flow[b]);
-  const metroSorted = new Uint8Array(count);
   order.forEach((s, i) => {
     from[i * 3] = net.lonlat[first[s] * 2];
     from[i * 3 + 1] = net.lonlat[first[s] * 2 + 1];
     to[i * 3] = net.lonlat[second[s] * 2];
     to[i * 3 + 1] = net.lonlat[second[s] * 2 + 1];
     weight[i] = Math.min(1, Math.log(1 + flow[s]) / top);
-    metroSorted[i] = metro[s];
   });
-  return { count, from, to, weight, metro: metroSorted };
+  return { count, from, to, weight };
 }

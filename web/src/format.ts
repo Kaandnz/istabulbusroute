@@ -34,7 +34,7 @@ export const SERVICE_NAMES: Record<Service, string> = {
 
 /** Durak tarifi çoğunlukla yön, bazen peron veya son durak bilgisidir. */
 export const towardsText = (towards: string) =>
-  /peron|son ?durak|\(/i.test(towards) ? towards : `${towards} yönü`;
+  /peron|son ?durak|istasyon|iskele|durağı|\(/i.test(towards) ? towards : `${towards} yönü`;
 
 export const upper = (text: string) => text.toLocaleUpperCase("tr");
 
@@ -117,6 +117,17 @@ export function searchAreas(places: Place[], names: SearchNames, text: string, l
 export const placeTitle = (p: Place) => (p.kind === "ilçe" ? p.name : `${p.name}, ${p.district}`);
 export const placeKind = (p: Place) => (p.kind === "ilçe" ? "ilçe" : `${p.district}, ${p.kind}`);
 
+type Kind = StopInfo["kind"];
+const KIND_NAMES: Record<Kind, string> = { bus: "durak", rail: "istasyon", ferry: "iskele", minibus: "minibüs durağı" };
+export const kindName = (kind: Kind) => KIND_NAMES[kind];
+
+/** "Taksim istasyonuna", "Üsküdar İskelesi'ne", "Moda durağında": durağın türüne göre ek. */
+export function atStop(name: string, kind: Kind, suffix: "to" | "at"): [name: string, rest: string] {
+  if (kind === "ferry") return [name, /iskelesi$/i.test(name) ? (suffix === "to" ? "'ne" : "'nde") : suffix === "to" ? "'ye" : "'de"];
+  if (kind === "rail") return [name, suffix === "to" ? " istasyonuna" : " istasyonunda"];
+  return [name, suffix === "to" ? " durağına" : " durağında"];
+}
+
 /** Aynı addaki yakın durakları (yolun iki yakası) tek yer sayar. */
 export interface StopGroup {
   name: string;
@@ -124,7 +135,11 @@ export interface StopGroup {
   lon: number;
   stops: number;
   lineCount: number;
+  kind: Kind;
 }
+
+/** Aynı adda önce istasyon ve iskele, en son minibüs durağı. */
+export const kindRank = (kind: Kind) => ["rail", "ferry", "bus", "minibus"].indexOf(kind);
 
 export function searchStopGroups(stops: StopInfo[], names: SearchNames, query: string, limit = 7): StopGroup[] {
   const q = fold(query);
@@ -134,14 +149,25 @@ export function searchStopGroups(stops: StopInfo[], names: SearchNames, query: s
     const rank = score(names.stops[i], q);
     if (!rank) return;
     const near = groups.find(
-      (g) => g.name === s.name && Math.abs(g.lat - s.lat) < 0.006 && Math.abs(g.lon - s.lon) < 0.008,
+      (g) => g.name === s.name && g.kind === s.kind && Math.abs(g.lat - s.lat) < 0.006 && Math.abs(g.lon - s.lon) < 0.008,
     );
     if (near) {
       near.lat += (s.lat - near.lat) / (near.stops + 1);
       near.lon += (s.lon - near.lon) / (near.stops + 1);
       near.stops++;
       near.lineCount = Math.max(near.lineCount, s.lineCount);
-    } else groups.push({ name: s.name, lat: s.lat, lon: s.lon, stops: 1, lineCount: s.lineCount, rank });
+    } else
+      groups.push({
+        name: s.name,
+        lat: s.lat,
+        lon: s.lon,
+        stops: 1,
+        lineCount: s.lineCount,
+        kind: s.kind,
+        rank,
+      });
   });
-  return groups.sort((a, b) => b.rank - a.rank || b.lineCount - a.lineCount).slice(0, limit);
+  return groups
+    .sort((a, b) => b.rank - a.rank || kindRank(a.kind) - kindRank(b.kind) || b.lineCount - a.lineCount)
+    .slice(0, limit);
 }

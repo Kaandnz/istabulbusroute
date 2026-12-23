@@ -1,4 +1,4 @@
-"""A'dan B'ye otobüs yolculukları: aktarmasız ve tek aktarmalı.
+"""A'dan B'ye toplu taşıma yolculukları: aktarmasız ve tek aktarmalı.
 
 Aktarmalı arama iki adımdır. Önce saatlere bakmadan, A'dan binilip B'de inilebilen güzergâh
 çiftleri ve en iyi aktarma noktaları bulunur; belirgin biçimde uzun olanlar elenir. Sonra günün
@@ -27,6 +27,14 @@ SLACK = 30 * 60
 MAX_PAIRS = 1200
 WORTH_TRANSFER = 300  # aktarmasızdan en az bu kadar erken varmıyorsa aktarmaya değmez
 
+# Kullanıcının açıp kapattığı araç grupları
+GROUP_OF = {
+    "bus": "bus", "metrobus": "metrobus", "ferry": "ferry", "minibus": "minibus",
+    "dolmus": "minibus", "metro": "rail", "tram": "rail", "funicular": "rail", "cable": "rail",
+    "train": "rail",
+}  # fmt: skip
+ALL_GROUPS = frozenset(GROUP_OF.values())
+
 CELL = 0.005  # derece; durak arama ızgarası
 
 
@@ -45,6 +53,7 @@ class Route:
 
     id: int
     line: str
+    group: str
     direction: str
     note: str
     headsign: str
@@ -96,7 +105,7 @@ class Planner:
             )  # fmt: skip
             typical = durations[len(durations) // 2] if durations else 0
             self._routes[pid] = Route(
-                pid, p["line"], p["direction"], p["note"], p["headsign"], p["last_stop"],
+                pid, p["line"], GROUP_OF[self.data.modes[p["line"]]], p["direction"], p["note"], p["headsign"], p["last_stop"],
                 p["turn_seq"], [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows],
                 [typical * r[1] for r in rows],
             )  # fmt: skip
@@ -134,7 +143,9 @@ class Planner:
             self._around[sid] = list(self.near(s["lat"], s["lon"], TRANSFER_RADIUS).items())
         return self._around[sid]
 
-    def calls(self, stops: dict[int, float], service: int | None) -> dict[int, dict[int, float]]:
+    def calls(
+        self, stops: dict[int, float], service: int | None, groups: frozenset[str] = ALL_GROUPS
+    ) -> dict[int, dict[int, float]]:
         """Bu duraklardan geçen güzergâhlar: güzergâh -> {durak sırası: yürüme uzaklığı}."""
         calls: dict[int, dict[int, float]] = defaultdict(dict)
         ids = list(stops)
@@ -146,17 +157,25 @@ class Planner:
                 chunk,
             ):
                 calls[pid][seq] = stops[sid]
-        if service is None:
-            return calls
-        return {pid: hits for pid, hits in calls.items() if self.trips(pid, service)}
+        return {
+            pid: hits
+            for pid, hits in calls.items()
+            if self.route(pid).group in groups and (service is None or self.trips(pid, service))
+        }
 
     # --- Arama ---
 
-    def plan(self, a: tuple[float, float], b: tuple[float, float], service: int) -> dict:
+    def plan(
+        self,
+        a: tuple[float, float],
+        b: tuple[float, float],
+        service: int,
+        groups: frozenset[str] = ALL_GROUPS,
+    ) -> dict:
         direct = []
         radius = RADII[0]
         for radius in RADII:
-            direct = self._direct(a, b, radius, service)
+            direct = self._direct(a, b, radius, service, groups)
             if len({r.line for r, _, _ in direct}) >= ENOUGH_LINES:
                 break
 
@@ -175,7 +194,7 @@ class Planner:
         # Yürüyerek varılacak kadar yakınsa aktarma aranmaz.
         if walk_seconds(meters(*a, *b)) > 20 * 60:
             # Hep en geniş çevreye bakılır: biraz uzaktaki metrobüs, kapıdaki seyrek hattan iyidir.
-            pairs = self._pairs(a, b, RADII[-1], service)
+            pairs = self._pairs(a, b, RADII[-1], service, groups)
             journeys += self._ride_pairs(pairs, near_a, near_b, service, options)
 
         kept = self._worthwhile(journeys, options)
@@ -187,12 +206,14 @@ class Planner:
             "journeys": [[index[key], *times] for _, _, key, times in kept],
             "shapes": {pid: self.data.shape(pid) for pid in shapes},
             # Bugün yok ama başka gün var mı: kullanıcıya gün değiştirmesini söylemek için.
-            "otherDays": not direct and bool(self._direct(a, b, RADII[-1], None)),
+            "otherDays": not direct and bool(self._direct(a, b, RADII[-1], None, groups)),
         }
 
-    def _direct(self, a, b, radius: float, service: int | None) -> list[tuple[Route, int, int]]:
-        from_a = self.calls(self.near(*a, radius), service)
-        from_b = self.calls(self.near(*b, radius), service)
+    def _direct(
+        self, a, b, radius: float, service: int | None, groups: frozenset[str]
+    ) -> list[tuple[Route, int, int]]:
+        from_a = self.calls(self.near(*a, radius), service, groups)
+        from_b = self.calls(self.near(*b, radius), service, groups)
         straight = meters(*a, *b)
         found = []
         for pid in from_a.keys() & from_b.keys():
@@ -213,11 +234,13 @@ class Planner:
                 found.append((r, best[1], best[2]))
         return found
 
-    def _pairs(self, a, b, radius: float, service: int) -> list[Pair]:
+    def _pairs(
+        self, a, b, radius: float, service: int, groups: frozenset[str]
+    ) -> list[Pair]:
         """Saatlere bakmadan, en az zahmetli güzergâh çiftleri ve aktarma yerleri."""
         # reach[durak]: A'dan bir otobüsle bu durağa gelmenin yolları
         reach: dict[int, list[tuple[float, Route, int, int]]] = defaultdict(list)
-        for pid, hits in self.calls(self.near(*a, radius), service).items():
+        for pid, hits in self.calls(self.near(*a, radius), service, groups).items():
             r = self.route(pid)
             best, board = math.inf, -1
             for seq, sid in enumerate(r.stops):
@@ -229,7 +252,7 @@ class Planner:
                         best, board = value, seq
         # leave[durak]: bu duraktan bir otobüsle B'ye varmanın yolları
         leave: dict[int, list[tuple[float, Route, int, int]]] = defaultdict(list)
-        for pid, hits in self.calls(self.near(*b, radius), service).items():
+        for pid, hits in self.calls(self.near(*b, radius), service, groups).items():
             r = self.route(pid)
             best, alight = math.inf, -1
             for seq in range(len(r.stops) - 1, -1, -1):
@@ -347,6 +370,8 @@ class Planner:
                     "frac": [r.frac[i], r.frac[j]],
                     "distance": round(r.dist[j] - r.dist[i]),
                     "stopCount": j - i,
+                    # Saatleri kesin değil, sıklıktan türetildi
+                    "loose": r.id in self.data.banded,
                 }
                 for r, i, j in legs
             ],

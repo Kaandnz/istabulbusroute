@@ -31,10 +31,13 @@ export function paletteAt(k: number): Palette {
     road: at("road"),
     roadMajor: at("roadMajor"),
     roadCasing: at("roadCasing"),
+    track: at("track"),
+    seaLane: at("seaLane"),
+    bus: at("bus"),
+    metrobus: at("metrobus"),
     rail: at("rail"),
     ferry: at("ferry"),
-    bus: at("bus"),
-    metro: at("metro"),
+    minibus: at("minibus"),
     // Yazı ara tonda okunmaz olur; bu yüzden yarı yolda keskin değişir.
     label: crisp.label,
     // Alacakaranlıkta zemin ortaya yaklaşır; küçük yazılar o sırada zeminden uzaklaşır.
@@ -78,11 +81,11 @@ export function basemapPaint(k: number): [layer: string, property: string, value
     ["park", "fill-color", p.park],
     ["water", "fill-color", p.water],
     ["waterway", "line-color", p.water],
-    ["ferry", "line-color", p.ferry],
+    ["sea-lane", "line-color", p.seaLane],
     ["runway", "line-color", p.road],
     ["building-flat", "fill-color", p.building],
     ["building-3d", "fill-extrusion-color", p.building],
-    ["rail", "line-color", p.rail],
+    ["track", "line-color", p.track],
     ...ROADS.flatMap((r): [string, string, unknown][] => [
       [`road-${r.id}-casing`, "line-color", p.roadCasing],
       [`road-${r.id}`, "line-color", r.major ? p.roadMajor : p.road],
@@ -142,7 +145,7 @@ export function buildStyle(k: number): StyleSpecification {
       minzoom: 11,
       paint: { "line-width": linear(11, 0.6, 16, 3) },
     },
-    road("ferry", {
+    road("sea-lane", {
       filter: inClass("ferry"),
       minzoom: 9.5,
       paint: { "line-width": 1, "line-dasharray": [4, 4], "line-opacity": linear(9.5, 0.4, 12, 0.9) },
@@ -184,7 +187,7 @@ export function buildStyle(k: number): StyleSpecification {
         paint: { "line-width": zoomed(...r.width) },
       }),
     ),
-    road("rail", {
+    road("track", {
       filter: ["all", inClass("rail", "transit"), notTunnel],
       minzoom: 11,
       paint: { "line-width": linear(11, 0.7, 16, 2), "line-dasharray": [5, 2] },

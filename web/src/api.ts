@@ -1,8 +1,10 @@
 import type {
   Around,
+  Group,
   LatLon,
   LineDetail,
   LineInfo,
+  LineNotice,
   Meta,
   Place,
   Plan,
@@ -13,6 +15,7 @@ import type {
   StopDetail,
   StopInfo,
 } from "./types";
+import { registerLines } from "./lines";
 
 export class NotFound extends Error {}
 
@@ -27,27 +30,40 @@ export interface Index {
   lines: LineInfo[];
   stops: StopInfo[];
   places: Place[];
-  lineByCode: Map<string, LineInfo>;
   stopById: Map<number, StopInfo>;
   placeById: Map<string, Place>;
 }
 
 type RawIndex = {
-  lines: [string, string, number][];
-  stops: [number, string, string, number, number, number][];
+  lines: [string, string, string, LineInfo["mode"], string, string, string, string, number][];
+  stops: [number, string, string, number, number, number, StopInfo["kind"]][];
   places: [string, string, string, string, number, number][];
 };
 
 export async function loadIndex(): Promise<Index> {
   const raw = await get<RawIndex>("/api/index");
-  const lines = raw.lines.map(([code, name, weekdayTrips]) => ({ code, name, weekdayTrips }));
-  const stops = raw.stops.map(([id, name, towards, lat, lon, lineCount]) => ({
+  const lines = raw.lines.map(
+    ([id, code, name, mode, color, operator, source, note, weekdayTrips]) => ({
+      id,
+      code,
+      name,
+      mode,
+      color,
+      operator,
+      source,
+      note,
+      weekdayTrips,
+    }),
+  );
+  registerLines(lines);
+  const stops = raw.stops.map(([id, name, towards, lat, lon, lineCount, kind]) => ({
     id,
     name,
     towards,
     lat,
     lon,
     lineCount,
+    kind,
   }));
   const places = raw.places.map(([id, name, kind, district, lat, lon]) => ({
     id,
@@ -61,7 +77,6 @@ export async function loadIndex(): Promise<Index> {
     lines,
     stops,
     places,
-    lineByCode: new Map(lines.map((l) => [l.code, l])),
     stopById: new Map(stops.map((s) => [s.id, s])),
     placeById: new Map(places.map((p) => [p.id, p])),
   };
@@ -69,8 +84,10 @@ export async function loadIndex(): Promise<Index> {
 
 export const loadMeta = () => get<Meta>("/api/meta");
 
-export const loadLine = (code: string, signal?: AbortSignal) =>
-  get<LineDetail>(`/api/lines/${encodeURIComponent(code)}`, signal);
+export const loadNotices = () => get<LineNotice[]>("/api/notices");
+
+export const loadLine = (id: string, signal?: AbortSignal) =>
+  get<LineDetail>(`/api/lines/${encodeURIComponent(id)}`, signal);
 
 export const loadStop = (id: number, day: Service, signal?: AbortSignal) =>
   get<StopDetail>(`/api/stops/${id}?day=${day}`, signal);
@@ -86,9 +103,16 @@ interface RawPlan {
   otherDays: boolean;
 }
 
-export async function loadPlan(a: LatLon, b: LatLon, day: Service, signal?: AbortSignal): Promise<Plan> {
+export async function loadPlan(
+  a: LatLon,
+  b: LatLon,
+  day: Service,
+  groups: ReadonlySet<Group>,
+  signal?: AbortSignal,
+): Promise<Plan> {
   const raw = await get<RawPlan>(
-    `/api/plan?from_lat=${a.lat}&from_lon=${a.lon}&to_lat=${b.lat}&to_lon=${b.lon}&day=${day}`,
+    `/api/plan?from_lat=${a.lat}&from_lon=${a.lon}&to_lat=${b.lat}&to_lon=${b.lon}&day=${day}` +
+      `&modes=${[...groups].join(",")}`,
     signal,
   );
   return {

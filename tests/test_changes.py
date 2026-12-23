@@ -41,9 +41,9 @@ class ChangesTest(unittest.TestCase):
 
     def test_added_removed_and_rerouted_lines(self):
         self.edit(
-            "INSERT INTO lines VALUES ('YENI1', 'Deneme – Hat', 10, 20)",
+            "INSERT INTO lines VALUES ('YENI1', 'YENI1', 'Deneme – Hat', 'bus', 'İETT', '', 'iett', '', 10, 20)",
             "DELETE FROM patterns WHERE line='15F'",
-            "DELETE FROM lines WHERE code='15F'",
+            "DELETE FROM lines WHERE id='15F'",
             "DELETE FROM pattern_stops WHERE seq=5 AND pattern_id IN"
             " (SELECT id FROM patterns WHERE line='14B')",
         )

@@ -11,6 +11,7 @@ from server.journeys import TRANSFER_BUFFER, WORTH_TRANSFER
 KADIKOY = (40.9925, 29.0236)
 TAKSIM = (41.0370, 28.9850)
 LEVENT = (41.0862, 29.0066)
+BUSES = frozenset({"bus", "metrobus"})
 AGVA = (41.1370, 29.8560)
 SILIVRI = (41.0740, 28.2470)
 
@@ -26,9 +27,9 @@ class PlanTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.data = Live().get()
-        cls.there = cls.data.plan(TAKSIM, LEVENT, 0)
-        cls.back = cls.data.plan(LEVENT, TAKSIM, 0)
-        cls.crossing = cls.data.plan(KADIKOY, TAKSIM, 0)
+        cls.there = cls.data.plan(TAKSIM, LEVENT, 0, BUSES)
+        cls.back = cls.data.plan(LEVENT, TAKSIM, 0, BUSES)
+        cls.crossing = cls.data.plan(KADIKOY, TAKSIM, 0, BUSES)
 
     def test_direct_buses_between_two_points(self):
         direct, _ = split(self.there)
@@ -114,6 +115,53 @@ class PlanTest(unittest.TestCase):
         expected = int(start + duration * stop["frac"])
         times = [d[0] for d in self.data.stop(stop["id"], 0)["departures"] if d[1] == "14B"]
         self.assertTrue(any(abs(t - expected) <= 1 for t in times))
+
+
+@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+class ModesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = Live().get()
+        cls.lines = {x[0]: x for x in cls.data.index()["lines"]}
+
+    def lines_used(self, a, b, groups=None):
+        plan = self.data.plan(a, b, 0, groups) if groups else self.data.plan(a, b, 0)
+        return [
+            [leg["line"] for leg in plan["options"][j[0]]["legs"]] for j in plan["journeys"]
+        ]
+
+    def test_bus_and_metro_with_same_code_stay_apart(self):
+        self.assertEqual(self.lines["M5"][3], "bus")
+        self.assertEqual(self.lines["metro:M5"][3], "metro")
+
+    def test_every_rail_line_is_present(self):
+        rail = {x[1] for x in self.lines.values() if x[3] in ("metro", "tram", "funicular", "cable")}
+        expected = "M1A M1B M2 M3 M4 M5 M6 M7 M8 M9 M11 M12 T1 T3 T4 T5 F1 F2 F3 F4 TF1 TF2"
+        self.assertLessEqual(set(expected.split()), rail)
+
+    def test_marmaray_and_metro_connect_under_the_bosphorus(self):
+        used = self.lines_used((40.8800, 29.2310), TAKSIM, frozenset({"rail"}))
+        self.assertIn(["tren:Marmaray", "metro:M2"], used)
+
+    def test_ferry_crosses_from_kadikoy_to_besiktas(self):
+        used = self.lines_used(KADIKOY, (41.0422, 29.0068), frozenset({"ferry"}))
+        self.assertTrue(used)
+        self.assertTrue(all(x.startswith("vapur:") for legs in used for x in legs))
+
+    def test_mode_filter_is_respected(self):
+        used = self.lines_used(KADIKOY, TAKSIM, frozenset({"rail", "ferry"}))
+        modes = {self.lines[x][3] for legs in used for x in legs}
+        self.assertTrue(modes)
+        self.assertLessEqual(modes, {"metro", "tram", "funicular", "cable", "train", "ferry"})
+
+    def test_frequency_lines_have_matching_trips(self):
+        line = max(
+            (x for x in self.lines.values() if x[3] == "minibus"), key=lambda x: x[-1]
+        )
+        pattern = next(p for p in self.data.line(line[0])["patterns"] if p["bands"][0])
+        starts = {t[0] for t in pattern["trips"][0]}
+        first, last, every = pattern["bands"][0][0]
+        self.assertLessEqual(set(range(first, last, every)), starts)
 
 
 @unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")

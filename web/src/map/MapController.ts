@@ -1,4 +1,4 @@
-/** Haritanın tamamı: altlık, ağ, hareketli otobüsler ve seçili sahnenin çizimi. */
+/** Haritanın tamamı: altlık, ağ, hareketli araçlar ve seçili sahnenin çizimi. */
 
 import { IconLayer, LineLayer, PathLayer, ScatterplotLayer, TextLayer } from "@deck.gl/layers";
 import { MapboxOverlay } from "@deck.gl/mapbox";
@@ -16,19 +16,14 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { clock } from "../clock";
 import { towardsText } from "../format";
+import { colorOf, groupColor, GROUPS, groupOfLine, inkOn, labelOf, lineOf } from "../lines";
+import { modes } from "../modes";
 import { DAY, NIGHT } from "../palette";
-import {
-  isMetrobus,
-  type LatLon,
-  type MapEvents,
-  type Pattern,
-  type Scene,
-  type ShapePoint,
-  type StopInfo,
-} from "../types";
-import { Fleet } from "./fleet";
+import type { Group, LatLon, MapEvents, Pattern, Scene, ShapePoint, StopInfo } from "../types";
+import { Fleet, type Squad, type SquadName } from "./fleet";
 import "./map.css";
-import { type Network, type StreetFlows, streetFlows } from "./network";
+import { type Network, type StreetFlows, streetFlows, weekdayTrips } from "./network";
+import { distinctPatterns, ferryLanes, gatherPaths, type PathData } from "./paths";
 import {
   ANCHOR_LABELS,
   ANCHOR_ROUTES,
@@ -36,10 +31,9 @@ import {
   buildStyle,
   css,
   mixRgb,
-  paletteAt,
-  type Rgb,
 } from "./style";
 import { daylight } from "./sun";
+import { type Shape, vehicleAtlas } from "./vehicles";
 
 setWorkerUrl(workerUrl);
 
@@ -56,13 +50,29 @@ type Zoomed = [zoom: number, value: number][];
 const CITY = new LngLatBounds([28.74, 40.94], [29.24, 41.14]);
 const BUS_SPEED = 6; // m/sn; yalnızca ne sıklıkta çizileceğini kestirmek için
 const ICON_ZOOM = 13;
-/** Bu zumdan sonra otobüsün üstünde hat kodu yazar. */
+/** Otobüsler de açıkken minibüsler ancak bu zumdan sonra görünür: sayıları otobüsün iki katı. */
+const MINI_ZOOM = 13.4;
+/** Trenin vagonları bu zumdan sonra okunur; öncesinde hattın içinde akan ışıktır. */
+const CARS_ZOOM = 13.2;
+/** İstasyon ve iskele adları şehir görünümünde bu zumda başlar. */
+const STATION_NAMES_ZOOM = 12.8;
+/** Bu zumdan sonra aracın üstünde hat kodu yazar. */
 const CODE_ZOOM = 14.4;
 const DRAW_MS = 1100;
 /** Yan seçenek olarak en çok bu kadar güzergâh çizilir. */
 const MAX_OTHERS = 16;
 /** Seçili yolun parçaları: aktarmalı yolculukta her otobüsün kendi rengi olur. */
 const ROUTES = ["scene-main", "scene-next"] as const;
+
+/** Sokak ağı grupları alttan üste. Vapur ve raylı hatlar ayrı çizilir. */
+const STREET_GROUPS = ["minibus", "bus", "metrobus"] as const;
+type StreetGroup = (typeof STREET_GROUPS)[number];
+/** Sefer sayısına göre saydamlık: [en az, gündüz en çok, gece en çok, eğri] ve kalınlık çarpanı. */
+const STREET_LOOK: Record<StreetGroup, { alpha: [number, number, number, number]; width: number }> = {
+  minibus: { alpha: [12, 95, 105, 1.8], width: 0.7 },
+  bus: { alpha: [20, 118, 185, 2.2], width: 1 },
+  metrobus: { alpha: [120, 200, 190, 1], width: 1 },
+};
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -78,23 +88,59 @@ function at(stops: Zoomed, zoom: number): number {
   return stops[stops.length - 1][1];
 }
 
+/**
+ * İstasyonun kayıtlı yeri girişi olabilir, ray ise 100-200 m ötede. Raylı hat ve vapurda
+ * daire çizginin üstüne konur; otobüs durağı kaldırımda, kendi yerinde kalır.
+ */
+function onLine<T extends LatLon>(stop: T, shape: ShapePoint[], frac: number, paint: Paint): T {
+  if (!paint.major) return stop;
+  const [lon, lat] = cut(shape, frac, frac)[0];
+  return { ...stop, lon, lat };
+}
+
+const ALWAYS = { depthCompare: "always", depthWriteEnabled: false };
+/** Araçlar bütün yazıların altında, bütün çizgilerin üstünde. */
+const VEHICLES = { beforeId: "label-road", parameters: ALWAYS };
+const BELOW_RAIL = { beforeId: ANCHOR_ROUTES, parameters: ALWAYS };
+const LETTERS =
+  "ABCÇDEFGĞHIİJKLMNOÖPQRSŞTUÜVWXYZabcçdefgğhıijklmnoöpqrsştuüvwxyzÂâÎîÛû0123456789-–./()'’:& ";
+
 const collection = (features: Feature[]): FeatureCollection => ({
   type: "FeatureCollection",
   features,
 });
 
-const lineFeature = (coordinates: Position[], role: string, metro: boolean): Feature<LineString> => ({
+/** Bir hattın çizgi ve duraklarında kullanılan renk; ışığa göre biri seçilir. */
+interface Paint {
+  day: string;
+  night: string;
+  /** Raylı hat ve vapur: az durak, uzaktan da adıyla görünür. */
+  major: boolean;
+}
+const paintOf = (id: string): Paint => ({
+  day: colorOf(id, false),
+  night: colorOf(id, true),
+  major: ["rail", "ferry"].includes(groupOfLine(id)),
+});
+const paintOfKind = (kind: StopInfo["kind"]): Paint => ({
+  day: groupColor(kind, DAY),
+  night: groupColor(kind, NIGHT),
+  major: kind === "rail" || kind === "ferry",
+});
+
+const lineFeature = (coordinates: Position[], role: string, paint: Paint): Feature<LineString> => ({
   type: "Feature",
-  properties: { role, metro },
+  properties: { role, ...paint },
   geometry: { type: "LineString", coordinates },
 });
 
 const stopFeature = (
   stop: { id: number; name: string; lat: number; lon: number },
-  extra: { end: boolean; tag?: string; metro?: boolean; side?: "left" | "right" },
+  paint: Paint,
+  extra: { end: boolean; tag?: string; side?: "left" | "right" },
 ): Feature<Point> => ({
   type: "Feature",
-  properties: { id: stop.id, name: stop.name, tag: "", metro: false, side: "left", ...extra },
+  properties: { id: stop.id, name: stop.name, tag: "", side: "left", ...paint, ...extra },
   geometry: { type: "Point", coordinates: [stop.lon, stop.lat] },
 });
 
@@ -124,44 +170,6 @@ function cut(shape: ShapePoint[], from: number, to: number): Position[] {
   return [pointAt(from), ...inner, pointAt(to)];
 }
 
-const ICON = { width: 200, height: 96 };
-const ICON_KINDS = ["bus-day", "metro-day", "bus-night", "metro-night"] as const;
-
-/** Tepeden görünen otobüsler, sağa bakar. Gövde hattın renginde, çevresi zeminden ayrışsın diye çerçeveli. */
-function busAtlas(): string {
-  const canvas = document.createElement("canvas");
-  canvas.width = ICON.width;
-  canvas.height = ICON.height * ICON_KINDS.length;
-  const g = canvas.getContext("2d")!;
-  ICON_KINDS.forEach((kind, row) => {
-    const night = kind.endsWith("night");
-    const palette = night ? NIGHT : DAY;
-    const y = row * ICON.height;
-    const box = (x: number, dy: number, w: number, h: number, r: number | number[], fill: string) => {
-      g.fillStyle = fill;
-      g.beginPath();
-      g.roundRect(x, y + dy, w, h, r);
-      g.fill();
-    };
-    box(4, 12, 192, 72, [18, 26, 26, 18], night ? "#0B1216" : "#FFFFFF");
-    const body = kind.startsWith("bus") ? palette.bus : palette.metro;
-    // Gece gövde çizgiden açık olmalı, yoksa kendi rotasının üstünde kaybolur.
-    box(12, 20, 176, 56, [12, 20, 20, 12], night ? css(mixRgb(body, "#FFFFFF", 0.5)) : body);
-    box(161, 26, 15, 44, [4, 12, 12, 4], night ? "#FFF3D2" : "#22323A");
-    const vent = night ? "rgba(0,0,0,0.28)" : "rgba(255,255,255,0.34)";
-    box(34, 35, 40, 26, 6, vent);
-    box(96, 35, 40, 26, 6, vent);
-  });
-  return canvas.toDataURL();
-}
-
-const ICON_MAPPING = Object.fromEntries(
-  ICON_KINDS.map((kind, row) => [
-    kind,
-    { x: 0, y: row * ICON.height, ...ICON, mask: false },
-  ]),
-);
-
 /** Rota üzerinde gidiş yönünü gösteren ok ucu. */
 function chevron(color: string): ImageData {
   const size = 32;
@@ -179,42 +187,6 @@ function chevron(color: string): ImageData {
   return g.getImageData(0, 0, size, size);
 }
 
-interface PathData {
-  length: number;
-  startIndices: Uint32Array;
-  attributes: { getPath: { value: Float64Array; size: number } };
-}
-
-/** Koşula uyan güzergâhların çizgilerini tek ikili diziye toplar. */
-function gatherPaths(net: Network, wanted: (pattern: number) => boolean): PathData {
-  const chosen: number[] = [];
-  let vertices = 0;
-  for (let p = 0; p < net.lineOf.length; p++) {
-    if (!wanted(p)) continue;
-    chosen.push(p);
-    vertices += net.offsets[p + 1] - net.offsets[p];
-  }
-  const starts: number[] = [];
-  const value = new Float64Array(vertices * 3);
-  let v = 0;
-  let begin = 0;
-  const close = () => {
-    if (v - begin > 1) starts.push(begin);
-    else v = begin; // tek nokta kalan parça çizilmez
-    begin = v;
-  };
-  for (const p of chosen) {
-    for (let k = net.offsets[p]; k < net.offsets[p + 1]; k++, v++) {
-      if (net.gap[k]) close(); // kuş uçuşu aralık yol gibi görünmesin
-      value[v * 3] = net.lonlat[k * 2];
-      value[v * 3 + 1] = net.lonlat[k * 2 + 1];
-    }
-    close();
-  }
-  const startIndices = Uint32Array.from([...starts, v]);
-  return { length: starts.length, startIndices, attributes: { getPath: { value, size: 3 } } };
-}
-
 export class MapController {
   private map: MapLibreMap;
   private overlay = new MapboxOverlay({ interleaved: true, layers: [] });
@@ -224,11 +196,20 @@ export class MapController {
 
   private net: Network | null = null;
   private fleet: Fleet | null = null;
-  private flows: StreetFlows | null = null;
-  private flowColors = new Uint8Array(0);
-  private flowLight = -1;
-  private metroLine = new Uint8Array(0);
-  private focusPaths: { bus: PathData; metro: PathData } | null = null;
+  private flows: Record<StreetGroup, StreetFlows> | null = null;
+  private flowData: Partial<Record<StreetGroup, { light: number; data: object }>> = {};
+  private lanes: PathData | null = null;
+  private railPaths: PathData | null = null;
+  /** Raylı çizimin her noktası -> hat. */
+  private railLine = new Uint32Array(0);
+  private railData: { light: number; data: object } | null = null;
+  /** Hat -> GROUPS içindeki sıra. */
+  private groupOf = new Uint8Array(0);
+  /** Hat başına üç bayt: araç gövdesi ve hattın kendi rengi, o anki ışıkta. */
+  private body = new Uint8Array(0);
+  private wake = new Uint8Array(0);
+  private colorLight = -1;
+  private focusPaths: { paint: Paint; data: PathData }[] = [];
   private mask: Uint8Array | null = null;
   private stops: StopInfo[] = [];
   private stopById = new Map<number, StopInfo>();
@@ -249,7 +230,10 @@ export class MapController {
   /** Rotanın çizilme animasyonu: başlangıç anı, bitince 0. */
   private drawing = 0;
   private networkOpacity = 0;
-  private icon = busAtlas();
+  private atlas = vehicleAtlas();
+  private stopModes = () => {};
+  /** Adını sahnenin kendisinin yazdığı duraklar; genel katman bunları tekrar yazmaz. */
+  private labelled: number[] = [];
   private codeFontReady = false;
 
   constructor(
@@ -304,6 +288,13 @@ export class MapController {
       .then(() => (this.codeFontReady = this.dirty = true))
       .catch(() => (this.codeFontReady = true));
 
+    this.stopModes = modes.subscribe(() => {
+      if (!this.ready) return;
+      this.applyMask();
+      this.applyStopFilter();
+      this.hideTip();
+      this.dirty = true;
+    });
     this.map.once("style.load", () => {
       if (this.destroyed) return;
       this.addSceneLayers();
@@ -331,19 +322,15 @@ export class MapController {
 
   setNetwork(net: Network) {
     this.net = net;
-    this.metroLine = Uint8Array.from(net.codes, (code) => (isMetrobus(code) ? 1 : 0));
-    this.fleet = new Fleet(net, this.metroLine);
-    this.flows = streetFlows(net, this.metroLine);
-    this.flowColors = new Uint8Array(this.flows.count * 4);
-    this.flowLight = -1;
-    if (this.ready) this.applyMask();
-    this.dirty = true;
+    this.prepare();
   }
 
   setStops(stops: StopInfo[]) {
     this.stops = stops;
     this.stopById = new Map(stops.map((s) => [s.id, s]));
-    if (this.ready) this.applyStops();
+    // Hat türleri ve renkleri duraklarla aynı cevapta gelir; ağ önce indiyse şimdi hazırlanır.
+    this.prepare();
+    if (this.ready && !this.net) this.applyStops();
   }
 
   setScene(scene: Scene) {
@@ -397,6 +384,7 @@ export class MapController {
 
   destroy() {
     this.destroyed = true;
+    this.stopModes();
     cancelAnimationFrame(this.frame);
     this.ready = false;
     this.markers.forEach((m) => m.remove());
@@ -404,6 +392,83 @@ export class MapController {
     this.tip.remove();
     this.lightListeners.clear();
     this.container.classList.remove("map-root", "map-picking", "map-hot");
+  }
+
+  // --- Hazırlık ---------------------------------------------------------------------
+
+  /** Ağ ile hat sözlüğü bir araya gelince bir kez: grupları ayırır, çizgileri toplar. */
+  private prepare() {
+    const { net } = this;
+    if (!net || !this.stops.length) return;
+    this.groupOf = Uint8Array.from(net.codes, (id) => GROUPS.indexOf(groupOfLine(id)));
+    this.fleet = new Fleet(net, this.groupOf);
+    this.body = new Uint8Array(net.codes.length * 3);
+    this.wake = new Uint8Array(net.codes.length * 3);
+    this.colorLight = -1;
+    this.flowData = {};
+    this.railData = null;
+
+    const inGroup = (group: Group) => {
+      const index = GROUPS.indexOf(group);
+      return (p: number) => this.groupOf[net.lineOf[p]] === index;
+    };
+    const trips = weekdayTrips(net);
+    this.flows = Object.fromEntries(
+      STREET_GROUPS.map((g) => [g, streetFlows(net, trips, inGroup(g))]),
+    ) as Record<StreetGroup, StreetFlows>;
+    const all = Array.from(net.lineOf.keys());
+    const piers = this.stops.filter((s) => s.kind === "ferry");
+    this.lanes = ferryLanes(net, all.filter(inGroup("ferry")), trips, piers);
+
+    // Marmaray'ın kısa seferleri ayrı hat kaydı; haritada aynı çizgi, tek rozet.
+    const isRail = inGroup("rail");
+    const byName = new Map<string, number[]>();
+    for (let p = 0; p < net.lineOf.length; p++) {
+      if (!isRail(p)) continue;
+      const line = lineOf(net.codes[net.lineOf[p]]);
+      const key = `${line.code}|${line.color}`;
+      byName.set(key, [...(byName.get(key) ?? []), p]);
+    }
+    const drawn = [...byName.values()].map((patterns) => distinctPatterns(net, patterns));
+    const chosen = drawn.flat();
+    this.railPaths = gatherPaths(net, chosen);
+    const vertices: number[] = [];
+    for (const p of chosen) {
+      for (let k = net.offsets[p]; k < net.offsets[p + 1]; k++) vertices.push(net.lineOf[p]);
+    }
+    this.railLine = Uint32Array.from(vertices);
+    this.badges = drawn.flatMap((patterns) => this.badgesFor(net, patterns[0]));
+    if (this.ready) {
+      this.setData("rail-badges", this.badges);
+      this.applyMask();
+      this.applyStops();
+    }
+    this.dirty = true;
+  }
+
+  private badges: Feature[] = [];
+
+  /** Metro haritalarındaki gibi: hat kodu iki uçta, uzun hatlarda yol üstünde de yazar. */
+  private badgesFor(net: Network, pattern: number): Feature[] {
+    const [first, last] = [net.offsets[pattern], net.offsets[pattern + 1] - 1];
+    const id = net.codes[net.lineOf[pattern]];
+    const paint = paintOf(id);
+    const steps = last - first > 60 ? [0, 0.35, 0.65, 1] : [0, 1];
+    return steps.map((r) => {
+      const k = first + Math.round((last - first) * r);
+      const end = r === 0 || r === 1;
+      return {
+        type: "Feature",
+        properties: {
+          code: labelOf(lineOf(id)),
+          ...paint,
+          dayInk: inkOn(paint.day),
+          nightInk: inkOn(paint.night),
+          rank: end ? 0 : 1,
+        },
+        geometry: { type: "Point", coordinates: [net.lonlat[k * 2], net.lonlat[k * 2 + 1]] },
+      };
+    });
   }
 
   // --- Sahne ------------------------------------------------------------------------
@@ -416,9 +481,11 @@ export class MapController {
     for (const id of ROUTES) geojson(id, { lineMetrics: true });
     geojson("scene-stops");
     geojson("stops");
+    geojson("rail-badges");
+    this.setData("rail-badges", this.badges);
 
-    map.addImage("arrow-day", chevron("rgba(255,255,255,0.95)"), { pixelRatio: 2 });
-    map.addImage("arrow-night", chevron("rgba(24,14,0,0.85)"), { pixelRatio: 2 });
+    map.addImage("arrow-light", chevron("rgba(255,255,255,0.95)"), { pixelRatio: 2 });
+    map.addImage("arrow-dark", chevron("rgba(16,20,24,0.85)"), { pixelRatio: 2 });
 
     const round = { "line-cap": "round", "line-join": "round" } as const;
     const width = (a: number, b: number, c: number) =>
@@ -460,7 +527,7 @@ export class MapController {
         paint: { "line-width": width(3.2, 5.5, 14) },
       });
     }
-    // Yolu bilinmeyen aralık: çizginin üstüne zemin rengi boşluklar.
+    // Yolu bilinmeyen aralık: çizginin üstüne çerçeve renginde boşluklar.
     add({
       id: "scene-approx",
       type: "line",
@@ -477,7 +544,7 @@ export class MapController {
       layout: {
         "symbol-placement": "line",
         "symbol-spacing": 110,
-        "icon-image": "arrow-day",
+        "icon-image": "arrow-light",
         "icon-size": ["interpolate", ["linear"], ["zoom"], 12.8, 0.6, 14, 0.8, 17, 1.3],
         "icon-allow-overlap": true,
         "icon-ignore-placement": true,
@@ -493,16 +560,35 @@ export class MapController {
       layout: round,
       paint: { "line-width": width(2.6, 4, 6), "line-dasharray": [0.01, 1.9] },
     });
+    const byZoom = (...stops: unknown[]) => ["interpolate", ["linear"], ["zoom"], ...stops];
+    add({
+      id: "stops-mini",
+      type: "circle",
+      source: "stops",
+      minzoom: 15,
+      paint: {
+        "circle-radius": byZoom(15, 1.8, 17, 4),
+        "circle-stroke-width": byZoom(15, 1, 17, 1.6),
+      },
+    });
     add({
       id: "stops",
       type: "circle",
       source: "stops",
       minzoom: 13.2,
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 13.2, 1.6, 15, 3.4, 17, 6],
-        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 13.2, 0.8, 16, 1.8],
-        "circle-opacity": ["interpolate", ["linear"], ["zoom"], 13.2, 0, 13.8, 1],
-        "circle-stroke-opacity": ["interpolate", ["linear"], ["zoom"], 13.2, 0, 13.8, 1],
+        "circle-radius": byZoom(13.2, 1.6, 15, 3.4, 17, 6),
+        "circle-stroke-width": byZoom(13.2, 0.8, 16, 1.8),
+      },
+    });
+    add({
+      id: "stops-major",
+      type: "circle",
+      source: "stops",
+      minzoom: 11.3,
+      paint: {
+        "circle-radius": byZoom(11.3, 1.8, 13, 3.6, 15, 5.5, 17, 9),
+        "circle-stroke-width": byZoom(11.3, 1, 13, 1.8, 16, 3),
       },
     });
     add({
@@ -511,8 +597,8 @@ export class MapController {
       source: "scene-stops",
       filter: ["!", ["get", "end"]],
       paint: {
-        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 0.9, 12, 2.2, 14, 4.2, 17, 8],
-        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 10, 0.6, 12, 1.4, 16, 3],
+        "circle-radius": byZoom(10, ["case", ["get", "major"], 2.6, 0.9], 12, ["case", ["get", "major"], 3.8, 2.2], 14, 5, 17, 8),
+        "circle-stroke-width": byZoom(10, ["case", ["get", "major"], 1.4, 0.6], 12, ["case", ["get", "major"], 2, 1.4], 16, 3),
       },
     });
     add({
@@ -536,6 +622,29 @@ export class MapController {
       "text-max-width": 9,
       "text-padding": 4,
     };
+    map.addLayer({
+      id: "rail-badges",
+      type: "symbol",
+      source: "rail-badges",
+      minzoom: 9.8,
+      maxzoom: 15,
+      layout: {
+        "text-field": ["get", "code"],
+        "text-font": ["Noto Sans Bold"],
+        "text-size": byZoom(10, 10.5, 13, 13),
+        "text-padding": 6,
+        "symbol-sort-key": ["get", "rank"],
+      },
+      paint: { "text-halo-width": 3 },
+    } as never);
+    map.addLayer({
+      id: "stops-major-label",
+      type: "symbol",
+      source: "stops",
+      minzoom: STATION_NAMES_ZOOM,
+      layout: { ...text, "text-size": byZoom(12.5, 11, 16, 14), "text-radial-offset": 0.9 },
+      paint: { "text-halo-width": 1.6 },
+    } as never);
     map.addLayer({
       id: "stops-label",
       type: "symbol",
@@ -584,10 +693,78 @@ export class MapController {
   }
 
   private applyStops() {
+    const onMetrobus = this.metrobusStops();
+    const named = this.namedStations();
     this.setData(
       "stops",
-      this.stops.map((s) => stopFeature(s, { end: false })),
+      this.stops.map((s) => {
+        const feature = stopFeature(s, paintOfKind(s.kind), { end: false });
+        Object.assign(feature.properties!, { kind: s.kind, metrobus: onMetrobus(s), named: named.has(s.id) });
+        return feature;
+      }),
     );
+    this.applyStopFilter();
+  }
+
+  /** Bir istasyonun her peronu ve hattı ayrı kayıt; adı haritada bir kez yazılsın. */
+  private namedStations(): Set<number> {
+    const chosen = new Set<number>();
+    const seen = new Map<string, StopInfo[]>();
+    const major = this.stops.filter((s) => s.kind === "rail" || s.kind === "ferry");
+    for (const s of major.sort((a, b) => b.lineCount - a.lineCount)) {
+      const same = seen.get(s.name) ?? [];
+      if (same.some((o) => Math.abs(o.lon - s.lon) < 0.007 && Math.abs(o.lat - s.lat) < 0.005)) continue;
+      seen.set(s.name, [...same, s]);
+      chosen.add(s.id);
+    }
+    return chosen;
+  }
+
+  /** Metrobüs durakları veride otobüs durağı; metrobüs yolunun dibinde olmalarından tanınır. */
+  private metrobusStops(): (s: StopInfo) => boolean {
+    const { net } = this;
+    if (!net) return () => false;
+    const cell = 0.0002; // yaklaşık 20 m
+    const near = new Set<string>();
+    const metrobus = GROUPS.indexOf("metrobus");
+    for (let p = 0; p < net.lineOf.length; p++) {
+      if (this.groupOf[net.lineOf[p]] !== metrobus) continue;
+      for (let k = net.offsets[p]; k < net.offsets[p + 1]; k++) {
+        const [x, y] = [Math.round(net.lonlat[k * 2] / cell), Math.round(net.lonlat[k * 2 + 1] / cell)];
+        near.add(`${x},${y}`);
+      }
+    }
+    return (s) => s.kind === "bus" && near.has(`${Math.round(s.lon / cell)},${Math.round(s.lat / cell)}`);
+  }
+
+  /** Kapalı araçların durakları ve hat rozetleri de gizlenir. */
+  private applyStopFilter() {
+    const on = modes.get();
+    const kind = (name: string) => ["==", ["get", "kind"], name];
+    const never = ["literal", false];
+    const bus = on.has("bus") ? kind("bus") : on.has("metrobus") ? ["get", "metrobus"] : never;
+    const major = ["any", on.has("rail") ? kind("rail") : never, on.has("ferry") ? kind("ferry") : never];
+    const mini = on.has("minibus") ? kind("minibus") : never;
+    const set = (layer: string, filter: unknown) => this.map.setFilter(layer, filter as never);
+    set("stops", bus);
+    const other = ["!", ["in", ["get", "id"], ["literal", this.labelled]]];
+    set("stops-label", ["step", ["zoom"], ["all", other, bus], 16.2, ["all", other, ["any", bus, mini]]]);
+    set("stops-major", major);
+    set("stops-major-label", ["all", ["get", "named"], other, major]);
+    set("stops-mini", mini);
+    const badges = on.has("rail") && this.roaming();
+    this.map.setLayoutProperty("rail-badges", "visibility", badges ? "visible" : "none");
+    // Vapur hatlarımız çiziliyken altlığın kesikli deniz yolları onlarla yarışmasın.
+    const ferry = GROUPS.indexOf("ferry");
+    const sailing = this.mask?.some((shown, p) => shown && this.groupOf[this.net!.lineOf[p]] === ferry);
+    const lanes = this.roaming() ? !on.has("ferry") : !sailing;
+    this.map.setLayoutProperty("sea-lane", "visibility", lanes ? "visible" : "none");
+  }
+
+  /** Tek bir hat, durak veya yolculuk değil, bütün şehir gösteriliyor. */
+  private roaming(): boolean {
+    const { scene } = this;
+    return scene.kind === "city" || scene.kind === "place" || (scene.kind === "plan" && !scene.options.length);
   }
 
   /** Aynı şeyi anlatan sahne tekrar gelirse kamera ve çizilme animasyonu tekrarlanmaz. */
@@ -621,74 +798,79 @@ export class MapController {
     const lines: Feature[] = [];
     const stops: Feature[] = [];
     let main: Feature[] = [];
-    let mainMetro = [false, false];
+    let paints: Paint[] = [];
     this.markers.forEach((m) => m.remove());
     this.markers = [];
 
     if (scene.kind === "line") {
       const { pattern } = scene;
-      const metro = isMetrobus(scene.line.code);
-      mainMetro = [metro, metro];
-      main = [lineFeature(pattern.shape.map((p) => [p[0], p[1]]), "main", metro)];
-      lines.push(...this.approxFeatures(pattern, metro));
+      const paint = paintOf(scene.line.id);
+      paints = [paint];
+      main = [lineFeature(pattern.shape.map((p) => [p[0], p[1]]), "main", paint)];
+      lines.push(...this.approxFeatures(pattern, paint));
       const last = pattern.stops.length - 1;
       pattern.stops.forEach((s, i) => {
-        if (i > 0 && i < last) stops.push(stopFeature(s, { end: false, metro }));
+        if (i > 0 && i < last) stops.push(stopFeature(onLine(s, pattern.shape, s.frac, paint), paint, { end: false }));
       });
-      const [first, final] = [pattern.stops[0], pattern.stops[last]];
+      const [first, final] = [0, last].map((i) =>
+        onLine(pattern.stops[i], pattern.shape, pattern.stops[i].frac, paint),
+      );
       // Ring hatlarda iki uç aynı durak; adı bir kez yazılsın.
       const path = pattern.shape.map((p): Position => [p[0], p[1]]);
       if (first.id !== final.id) {
         const side = sideAwayFrom(path, false);
-        stops.push(stopFeature(first, { end: true, tag: "Kalkış", metro, side }));
+        stops.push(stopFeature(first, paint, { end: true, tag: "Kalkış", side }));
       }
       const tag = first.id === final.id ? "Ring" : "Son durak";
-      stops.push(stopFeature(final, { end: true, tag, metro, side: sideAwayFrom(path, true) }));
+      stops.push(stopFeature(final, paint, { end: true, tag, side: sideAwayFrom(path, true) }));
     } else if (scene.kind === "stop") {
-      stops.push(stopFeature(scene.stop, { end: true }));
+      stops.push(stopFeature(scene.stop, paintOfKind(scene.stop.kind), { end: true }));
     } else if (scene.kind === "place") {
-      for (const s of scene.stops) stops.push(stopFeature(s, { end: false }));
+      for (const s of scene.stops) stops.push(stopFeature(s, paintOfKind(s.kind), { end: false }));
       this.addEnd("", scene.place);
     } else if (scene.kind === "plan") {
       const chosen = scene.options[scene.selected];
       // Çok seçenekte harita çizgiye boğulmasın: aynı güzergâh bir kez çizilir.
       const drawn = new Set(chosen?.legs.map((leg) => leg.pattern));
+      this.planned = drawn;
       for (const option of scene.options) {
         for (const leg of option.legs) {
           if (drawn.has(leg.pattern) || drawn.size > MAX_OTHERS) continue;
           drawn.add(leg.pattern);
-          lines.push(lineFeature(cut(leg.shape, ...leg.frac), "other", isMetrobus(leg.line)));
+          lines.push(lineFeature(cut(leg.shape, ...leg.frac), "other", paintOf(leg.line)));
         }
       }
       if (chosen) {
         const { legs } = chosen;
         const rides = legs.map((leg) => cut(leg.shape, ...leg.frac));
-        mainMetro = legs.map((leg) => isMetrobus(leg.line));
-        main = rides.map((ride, i) => lineFeature(ride, "main", mainMetro[i]));
+        paints = legs.map((leg) => paintOf(leg.line));
+        main = rides.map((ride, i) => lineFeature(ride, "main", paints[i]));
         legs.forEach((leg, i) => {
           const [start, end] = leg.frac;
-          if (start > 0.001) lines.push(lineFeature(cut(leg.shape, 0, start), "rest", mainMetro[i]));
-          if (end < 0.999) lines.push(lineFeature(cut(leg.shape, end, 1), "rest", mainMetro[i]));
+          if (start > 0.001) lines.push(lineFeature(cut(leg.shape, 0, start), "rest", paints[i]));
+          if (end < 0.999) lines.push(lineFeature(cut(leg.shape, end, 1), "rest", paints[i]));
         });
         // Yürüyüşün öbür ucunda A/B işareti var; yazı ondan uzağa düşsün.
         const awayFrom = (stop: LatLon, end: LatLon | null, fallback: "left" | "right") =>
           end && Math.abs(end.lon - stop.lon) > 0.0015 ? (end.lon < stop.lon ? "left" : "right") : fallback;
         const last = legs.length - 1;
-        const first = legs[0].board;
-        const final = legs[last].alight;
+        const boards = legs.map((leg, i) => onLine(leg.board, leg.shape, leg.frac[0], paints[i]));
+        const alights = legs.map((leg, i) => onLine(leg.alight, leg.shape, leg.frac[1], paints[i]));
+        const first = boards[0];
+        const final = alights[last];
         const firstSide = awayFrom(first, scene.from, sideAwayFrom(rides[0], false));
         const finalSide = awayFrom(final, scene.to, sideAwayFrom(rides[last], true));
-        stops.push(stopFeature(first, { end: true, tag: "Bin", metro: mainMetro[0], side: firstSide }));
-        stops.push(stopFeature(final, { end: true, tag: "İn", metro: mainMetro[last], side: finalSide }));
+        stops.push(stopFeature(first, paints[0], { end: true, tag: "Bin", side: firstSide }));
+        stops.push(stopFeature(final, paints[last], { end: true, tag: "İn", side: finalSide }));
         const walk = (a: LatLon, b: LatLon) =>
-          lines.push(lineFeature([[a.lon, a.lat], [b.lon, b.lat]], "walk", mainMetro[0]));
+          lines.push(lineFeature([[a.lon, a.lat], [b.lon, b.lat]], "walk", paints[0]));
         if (last > 0) {
-          const [off, on] = [legs[0].alight, legs[1].board];
+          const [off, on] = [alights[0], boards[1]];
           stops.push(
-            stopFeature(off, { end: true, tag: "Aktarma", metro: mainMetro[0], side: sideAwayFrom(rides[0], true) }),
+            stopFeature(off, paints[0], { end: true, tag: "Aktarma", side: sideAwayFrom(rides[0], true) }),
           );
           if (off.id !== on.id) {
-            stops.push(stopFeature(on, { end: false, metro: mainMetro[1] }));
+            stops.push(stopFeature(on, paints[1], { end: false }));
             walk(off, on);
           }
         }
@@ -702,18 +884,24 @@ export class MapController {
     this.setData("scene-lines", lines);
     ROUTES.forEach((id, i) => this.setData(id, main.slice(i, i + 1)));
     this.setData("scene-stops", stops);
-    this.mainMetro = mainMetro;
+    this.labelled = stops.map((f) => f.properties!.id as number);
+    this.paints = paints;
 
     const busy = scene.kind === "city" ? 1 : scene.kind === "line" ? 0.35 : 0.55;
-    this.map.setPaintProperty("stops", "circle-opacity", [
-      "interpolate", ["linear"], ["zoom"], 13.2, 0, 13.8, busy,
-    ]); // prettier-ignore
-    this.map.setPaintProperty("stops", "circle-stroke-opacity", [
-      "interpolate", ["linear"], ["zoom"], 13.2, 0, 13.8, busy,
-    ]); // prettier-ignore
-    this.map.setLayoutProperty("stops-label", "visibility", scene.kind === "line" ? "none" : "visible");
-
+    for (const [layer, from] of [["stops", 13.2], ["stops-major", 11.3], ["stops-mini", 15]] as const) {
+      const fade = ["interpolate", ["linear"], ["zoom"], from, 0, from + 0.6, busy] as never;
+      this.map.setPaintProperty(layer, "circle-opacity", fade);
+      this.map.setPaintProperty(layer, "circle-stroke-opacity", fade);
+    }
+    const names = scene.kind === "line" ? "none" : "visible";
+    this.map.setLayoutProperty("stops-label", "visibility", names);
+    this.map.setLayoutProperty("stops-major-label", "visibility", names);
+    // Yolculuk ve durak sahnesinde asıl konu seçilen durak; ötekilerin adı yakınlaşınca çıkar.
+    this.map.setLayerZoomRange("stops-major-label", this.roaming() ? STATION_NAMES_ZOOM : 14.4, 24);
+    // Metro ve vapurda durak az: adları uzaktan da sığar.
+    this.map.setLayerZoomRange("scene-stops-label", paints[0]?.major && scene.kind === "line" ? 9.5 : 12.6, 24);
     this.applyMask();
+    this.applyStopFilter();
     if (changed) {
       this.twoLegs = main.length > 1;
       this.drawing = main.length && animate && !reducedMotion() ? performance.now() : 0;
@@ -724,15 +912,18 @@ export class MapController {
     this.dirty = true;
   }
 
-  private mainMetro = [false, false];
+  /** Çizilen rotanın parçalarının renkleri. */
+  private paints: Paint[] = [];
   private twoLegs = false;
+  /** Yolculuk sahnesinde çizilen güzergâhlar; araçları da yalnızca bunlarda gösterilir. */
+  private planned: ReadonlySet<number> = new Set();
 
-  private approxFeatures(pattern: Pattern, metro: boolean): Feature[] {
+  private approxFeatures(pattern: Pattern, paint: Paint): Feature[] {
     const features: Feature[] = [];
     pattern.stops.forEach((stop, i) => {
       if (i > 0 && stop.approx) {
         const part = cut(pattern.shape, pattern.stops[i - 1].frac, stop.frac);
-        features.push(lineFeature(part, "approx", metro));
+        features.push(lineFeature(part, "approx", paint));
       }
     });
     return features;
@@ -752,26 +943,39 @@ export class MapController {
   private applyMask() {
     const { net, scene } = this;
     this.mask = null;
-    this.focusPaths = null;
-    if (!net || scene.kind === "city" || scene.kind === "place") return;
+    this.focusPaths = [];
+    if (!net) return;
     const mask = new Uint8Array(net.lineOf.length);
+    if (this.roaming()) {
+      const on = modes.get();
+      if (on.size === GROUPS.length) return;
+      const shown = GROUPS.map((g) => (on.has(g) ? 1 : 0));
+      for (let p = 0; p < mask.length; p++) mask[p] = shown[this.groupOf[net.lineOf[p]]];
+      this.mask = mask;
+      return;
+    }
+    // Seçilen hatlar araç süzgecinden bağımsız görünür.
     if (scene.kind === "plan") {
-      for (const option of scene.options) for (const leg of option.legs) mask[leg.pattern] = 1;
-      // Henüz sonuç yokken şehir boş kalmasın.
-      if (!scene.options.length) return;
-    } else {
-      const codes = scene.kind === "line" ? [scene.line.code] : scene.lines;
-      const wanted = new Set(codes.map((c) => net.codeIndex.get(c)));
+      for (const p of this.planned) mask[p] = 1;
+    } else if (scene.kind === "line" || scene.kind === "stop") {
+      const ids = scene.kind === "line" ? [scene.line.id] : scene.lines;
+      const wanted = new Set(ids.map((id) => net.codeIndex.get(id)));
       for (let p = 0; p < mask.length; p++) if (wanted.has(net.lineOf[p])) mask[p] = 1;
       if (scene.kind === "line") this.maskLineDirection(mask, scene.pattern);
     }
     this.mask = mask;
     if (scene.kind === "stop") {
-      const metro = (p: number) => isMetrobus(net.codes[net.lineOf[p]]);
-      this.focusPaths = {
-        bus: gatherPaths(net, (p) => !!mask[p] && !metro(p)),
-        metro: gatherPaths(net, (p) => !!mask[p] && metro(p)),
-      };
+      const byColor = new Map<string, { paint: Paint; patterns: number[] }>();
+      for (let p = 0; p < mask.length; p++) {
+        if (!mask[p]) continue;
+        const paint = paintOf(net.codes[net.lineOf[p]]);
+        const entry = byColor.get(paint.day) ?? { paint, patterns: [] };
+        entry.patterns.push(p);
+        byColor.set(paint.day, entry);
+      }
+      this.focusPaths = [...byColor.values()]
+        .sort((a, b) => Number(a.paint.major) - Number(b.paint.major))
+        .map(({ paint, patterns }) => ({ paint, data: gatherPaths(net, patterns) }));
     }
   }
 
@@ -855,14 +1059,7 @@ export class MapController {
       this.map.setPaintProperty(layer, property as never, value as never);
     }
     this.container.dataset.mapLight = k < 0.5 ? "night" : "day";
-    const p = paletteAt(k);
-    this.container.style.setProperty("--map-bus", p.bus);
-    this.container.style.setProperty("--map-metro", p.metro);
-    if (flipped) {
-      for (const id of ROUTES) {
-        this.map.setLayoutProperty(`${id}-arrows`, "icon-image", k < 0.5 ? "arrow-night" : "arrow-day");
-      }
-    }
+    if (flipped) this.hideTip(); // ipucundaki rozetin rengi değişti
     this.paintRoute();
     this.dirty = true;
     this.lightListeners.forEach((f) => f(k));
@@ -871,16 +1068,15 @@ export class MapController {
   private paintRoute() {
     const { map } = this;
     const night = this.light < 0.5;
-    const p = paletteAt(this.light);
     const crisp = night ? NIGHT : DAY;
-    const byLine = ["case", ["get", "metro"], p.metro, p.bus] as never;
+    const byLine = ["get", night ? "night" : "day"] as never;
     const paper = night ? "#0E1519" : "#FFFFFF";
     const set = (layer: string, property: string, value: unknown) =>
       map.setPaintProperty(layer, property as never, value as never);
 
     set("scene-other", "line-color", byLine);
     set("scene-rest", "line-color", byLine);
-    set("scene-approx", "line-color", p.land);
+    set("scene-approx", "line-color", paper);
     set("scene-walk", "line-color", crisp.label);
     set("scene-stops", "circle-color", paper);
     set("scene-stops", "circle-stroke-color", byLine);
@@ -890,9 +1086,13 @@ export class MapController {
       "circle-stroke-color",
       this.scene.kind === "stop" ? crisp.label : byLine,
     );
-    set("stops", "circle-color", paper);
-    set("stops", "circle-stroke-color", crisp.labelSoft);
-    for (const layer of ["stops-label", "scene-stops-label", "scene-ends-label"]) {
+    for (const layer of ["stops", "stops-mini", "stops-major"]) {
+      set(layer, "circle-color", paper);
+      set(layer, "circle-stroke-color", layer === "stops-major" ? byLine : crisp.labelSoft);
+    }
+    set("rail-badges", "text-halo-color", byLine);
+    set("rail-badges", "text-color", ["get", night ? "nightInk" : "dayInk"]);
+    for (const layer of ["stops-label", "stops-major-label", "scene-stops-label", "scene-ends-label"]) {
       set(layer, "text-color", layer === "stops-label" ? crisp.labelSoft : crisp.label);
       set(layer, "text-halo-color", crisp.halo);
     }
@@ -912,7 +1112,14 @@ export class MapController {
     ROUTES.forEach((id, i) => {
       // Aktarmalı yolculukta ikinci otobüs, birincisi çizilip bitince başlar.
       const done = this.twoLegs ? Math.min(1, Math.max(0, progress * 2 - i)) : progress;
-      set(id, "line-gradient", gradient(this.mainMetro[i] ? p.metro : p.bus, done));
+      const paint = this.paints[i];
+      if (!paint) return;
+      const color = night ? paint.night : paint.day;
+      set(id, "line-gradient", gradient(color, done));
+      const arrow = inkOn(color) === "#ffffff" ? "arrow-light" : "arrow-dark";
+      if (map.getLayoutProperty(`${id}-arrows`, "icon-image") !== arrow) {
+        map.setLayoutProperty(`${id}-arrows`, "icon-image", arrow);
+      }
       set(`${id}-casing`, "line-gradient", gradient(casing, done));
       set(`${id}-arrows`, "icon-opacity", settled);
     });
@@ -927,7 +1134,8 @@ export class MapController {
     this.applyLight(daylight(t));
     if (this.drawing) this.paintRoute();
 
-    const wantedOpacity = this.scene.kind === "city" || (this.scene.kind === "plan" && !this.mask) ? 1 : 0;
+    // Bir semte bakarken ağ geri çekilir ama kaybolmaz; araçlar yolsuz görünmesin.
+    const wantedOpacity = this.scene.kind === "place" ? 0.55 : this.roaming() ? 1 : 0;
     if (this.networkOpacity !== wantedOpacity) {
       const step = reducedMotion() ? 1 : 0.06;
       const gap = wantedOpacity - this.networkOpacity;
@@ -946,35 +1154,30 @@ export class MapController {
     if (this.pointer && moved > 0) this.hover();
   };
 
-  /** Sokakların rengi: sefer arttıkça belirginleşir. Işık değişince bir kez hesaplanır. */
-  private updateFlowColors(flows: StreetFlows) {
-    if (this.flowLight === this.light) return;
-    this.flowLight = this.light;
-    const bus = mixRgb(NIGHT.bus, DAY.bus, this.light);
-    const metro = mixRgb(NIGHT.metro, DAY.metro, this.light);
-    const [low, high] = [20, 118 + 67 * (1 - this.light)];
-    const out = new Uint8Array(this.flowColors.length);
-    for (let i = 0; i < flows.count; i++) {
-      const color = flows.metro[i] ? metro : bus;
-      out[i * 4] = color[0];
-      out[i * 4 + 1] = color[1];
-      out[i * 4 + 2] = color[2];
-      out[i * 4 + 3] = low + (high - low) * flows.weight[i] ** 2.2;
-    }
-    this.flowColors = out;
+  /** Hatların o anki ışıktaki renkleri. Gece araçlar far gibi: gövde hattın renginden açık. */
+  private updateLineColors(net: Network) {
+    if (this.colorLight === this.light) return;
+    this.colorLight = this.light;
+    const night = 1 - this.light;
+    const lift: Record<Group, number> = { bus: 0.62, metrobus: 0.4, rail: 0.42, ferry: 0.45, minibus: 0.25 };
+    const lifts = GROUPS.map((g) => lift[g] * night);
+    net.codes.forEach((id, i) => {
+      const color = mixRgb(colorOf(id, true), colorOf(id, false), this.light);
+      this.wake.set(color, i * 3);
+      this.body.set(color.map((v) => v + (255 - v) * lifts[this.groupOf[i]]), i * 3);
+    });
   }
 
   private draw(t: number, metersPerPixel: number) {
-    const { net, fleet, flows } = this;
-    if (!net || !fleet || !flows) return;
+    const { net, fleet } = this;
+    if (!net || !fleet) return;
     const zoom = this.map.getZoom();
     const night = 1 - this.light;
-    const focused = this.mask !== null;
-    const icons = zoom >= ICON_ZOOM || focused;
-    const bus = mixRgb(NIGHT.bus, DAY.bus, this.light);
-    const metro = mixRgb(NIGHT.metro, DAY.metro, this.light);
-    // Gece noktalar far gibi: ortası beyaza yakın, izi hattın renginde.
-    const lit = (c: Rgb) => c.map((v) => Math.round(v + (255 - v) * 0.62 * night)) as Rgb;
+    const focused = !this.roaming();
+    const on = modes.get();
+    this.updateLineColors(net);
+    const hidden = new Set<SquadName>();
+    if (!focused && on.has("bus") && zoom < MINI_ZOOM) hidden.add("mini");
     const trail =
       reducedMotion() || zoom > 14.5
         ? 0
@@ -982,117 +1185,208 @@ export class MapController {
     const seen = this.map.getBounds();
     const padX = (seen.getEast() - seen.getWest()) * 0.08;
     const padY = (seen.getNorth() - seen.getSouth()) * 0.08;
-    fleet.update(
+    fleet.update({
       t,
-      clock.service,
-      this.mask,
+      service: clock.service,
+      mask: this.mask,
+      hidden,
       trail,
-      icons,
-      { bus: lit(bus), metro: lit(metro), trailBus: bus, trailMetro: metro, trailAlpha: 190 },
-      [seen.getWest() - padX, seen.getSouth() - padY, seen.getEast() + padX, seen.getNorth() + padY],
-    );
+      trailAlpha: 190,
+      angles: zoom >= ICON_ZOOM || focused,
+      body: this.body,
+      wake: this.wake,
+      view: [seen.getWest() - padX, seen.getSouth() - padY, seen.getEast() + padX, seen.getNorth() + padY],
+    });
 
-    const always = { depthCompare: "always", depthWriteEnabled: false };
+    const { mini, road, sea, rail } = fleet.squads;
+    const icons = zoom >= ICON_ZOOM || focused;
     const layers: unknown[] = [];
-    if (this.networkOpacity > 0) {
-      this.updateFlowColors(flows);
+    const below: unknown[] = [];
+    if (!icons) {
+      if (fleet.trailCount) this.drawTrails(below, zoom, focused);
+      if (mini.count) this.drawDots(below, "mini", mini, zoom, night);
+      this.drawDots(below, "road", road, zoom, night);
+    }
+    if (this.networkOpacity > 0) this.drawNetwork(layers, zoom, on, below);
+    else layers.push(...below);
+    const width = at([[9, 1.6], [12, 2.4], [15, 4.5], [17, 8]], zoom);
+    this.focusPaths.forEach(({ paint, data }, i) => {
       layers.push(
-        new LineLayer({
-          id: "network",
+        new PathLayer({
+          id: `focus-${i}`,
           beforeId: ANCHOR_ROUTES,
-          parameters: always,
-          data: this.flowData(flows),
+          parameters: ALWAYS,
+          data: data as never,
+          _pathType: "open",
+          getColor: mixRgb(paint.night, paint.day, this.light),
+          getWidth: paint.major ? width * 1.4 : width,
           widthUnits: "pixels",
-          widthScale: at([[9, 1.5], [11, 2.6], [13, 4.6], [15, 8], [17, 15]], zoom),
-          widthMinPixels: 0.6,
-          opacity: this.networkOpacity * at([[13, 1], [15, 0.75 - 0.15 * this.light], [17, 0.45]], zoom),
+          jointRounded: true,
+          capRounded: true,
+          opacity: paint.major ? 0.6 : 0.32,
         } as never),
       );
-    }
-    if (this.focusPaths) {
-      const width = at([[9, 1.6], [12, 2.4], [15, 4.5], [17, 8]], zoom);
-      for (const [kind, color] of [["bus", bus], ["metro", metro]] as const) {
-        layers.push(
-          new PathLayer({
-            id: `focus-${kind}`,
-            beforeId: ANCHOR_ROUTES,
-            parameters: always,
-            data: this.focusPaths[kind] as never,
-            _pathType: "open",
-            getColor: color,
-            getWidth: width,
-            widthUnits: "pixels",
-            jointRounded: true,
-            capRounded: true,
-            opacity: 0.32,
-          } as never),
-        );
-      }
-    }
+    });
 
-    const base = { beforeId: "label-road", parameters: always };
-    if (fleet.trailCount) {
-      layers.push(
-        new LineLayer({
-          ...base,
-          id: "trails",
-          data: {
-            length: fleet.trailCount,
-            attributes: {
-              getSourcePosition: { value: fleet.trailFrom, size: 3 },
-              getTargetPosition: { value: fleet.trailTo, size: 3 },
-              getColor: { value: fleet.trailColors, size: 4, normalized: true },
-            },
-          },
-          getWidth: at([[9, 1.2], [12, 2.4], [14, 3.4]], zoom) * (focused ? 1.8 : 1),
-          widthUnits: "pixels",
-        } as never),
-      );
+    if (icons) {
+      if (fleet.trailCount) this.drawTrails(layers, zoom, focused);
+      if (focused || zoom >= MINI_ZOOM) this.drawShapes(layers, "mini", mini, zoom, focused);
+      else if (mini.count) this.drawDots(layers, "mini", mini, zoom, night);
+      this.drawBuses(layers, road, zoom, focused);
     }
-    if (icons) this.drawIcons(layers, base, zoom, focused);
-    else this.drawDots(layers, base, zoom, night);
+    this.drawShapes(layers, "sea", sea, zoom, focused);
+    this.drawShapes(layers, "rail", rail, zoom, focused);
+    this.drawCodes(layers, zoom);
     this.overlay.setProps({ layers: layers as never });
   }
 
-  private flowDataCache: { colors: Uint8Array; data: object } | null = null;
-
-  /** deck.gl, `data` nesnesi değişmedikçe yüz bin parçayı ekran kartına yeniden yollamaz. */
-  private flowData(flows: StreetFlows): object {
-    if (this.flowDataCache?.colors !== this.flowColors) {
-      const previous = this.flowDataCache?.data as { attributes: object } | undefined;
-      this.flowDataCache = {
-        colors: this.flowColors,
+  private drawTrails(layers: unknown[], zoom: number, focused: boolean) {
+    const fleet = this.fleet!;
+    layers.push(
+      new LineLayer({
+        ...(focused || zoom >= ICON_ZOOM ? VEHICLES : BELOW_RAIL),
+        id: "trails",
         data: {
-          length: flows.count,
+          length: fleet.trailCount,
           attributes: {
-            getSourcePosition: { value: flows.from, size: 3 },
-            getTargetPosition: { value: flows.to, size: 3 },
-            getWidth: { value: flows.weight, size: 1 },
-            ...previous?.attributes,
-            getColor: { value: this.flowColors, size: 4, normalized: true },
+            getSourcePosition: { value: fleet.trailFrom, size: 3 },
+            getTargetPosition: { value: fleet.trailTo, size: 3 },
+            getColor: { value: fleet.trailColors, size: 4, normalized: true },
           },
         },
-      };
-    }
-    return this.flowDataCache!.data;
+        getWidth: at([[9, 1.2], [12, 2.4], [14, 3.4]], zoom) * (focused ? 1.8 : 1),
+        widthUnits: "pixels",
+      } as never),
+    );
   }
 
-  private drawDots(layers: unknown[], base: object, zoom: number, night: number) {
-    const fleet = this.fleet!;
-    // Gündüz ışıma yok; nokta biraz büyür ve ince beyaz çerçeveyle çizgiden ayrılır.
-    const radius = at([[9, 0.9], [11, 1.5], [13, 3]], zoom) * (1 + 0.45 * (1 - night));
-    const data = () => ({
-      length: fleet.count,
+  /** Uzak zumda otobüsler rayların ve vapur yollarının altında akar; omurga hep okunur kalır. */
+  private drawNetwork(layers: unknown[], zoom: number, on: ReadonlySet<Group>, vehicles: unknown[]) {
+    const { flows, lanes, railPaths } = this;
+    if (!flows || !lanes || !railPaths) return;
+    const fade = at([[13, 1], [15, 0.75 - 0.15 * this.light], [17, 0.45]], zoom);
+    // Beş ağ birden açıkken karayolu geri çekilir ki raylı omurga okunabilsin.
+    const behindRail = on.has("rail") ? at([[10, 0.72], [13, 0.9]], zoom) : 1;
+    const strength: Record<StreetGroup, number> = {
+      minibus: on.has("bus") ? at([[12.6, 0], [13.6, 0.4], [15, 0.6]], zoom) : behindRail,
+      bus: behindRail,
+      metrobus: 1,
+    };
+    for (const group of STREET_GROUPS) {
+      const opacity = this.networkOpacity * strength[group] * fade;
+      if (!on.has(group) || opacity < 0.01) continue;
+      layers.push(
+        new LineLayer({
+          id: `network-${group}`,
+          beforeId: ANCHOR_ROUTES,
+          parameters: ALWAYS,
+          data: this.streetData(group, flows[group]),
+          widthUnits: "pixels",
+          widthScale: at([[9, 1.5], [11, 2.6], [13, 4.6], [15, 8], [17, 15]], zoom) * STREET_LOOK[group].width,
+          widthMinPixels: 0.6,
+          opacity,
+        } as never),
+      );
+    }
+    layers.push(...vehicles);
+    const path = {
+      beforeId: ANCHOR_ROUTES,
+      parameters: ALWAYS,
+      _pathType: "open",
+      widthUnits: "pixels",
+      jointRounded: true,
+      capRounded: true,
+      opacity: this.networkOpacity,
+    };
+    if (on.has("ferry")) {
+      layers.push(
+        new PathLayer({
+          ...path,
+          id: "lanes",
+          data: lanes as never,
+          getColor: mixRgb(NIGHT.ferry, DAY.ferry, this.light),
+          getWidth: at([[9, 1], [12, 1.7], [15, 2.6]], zoom),
+          opacity: this.networkOpacity * 0.72,
+        } as never),
+      );
+    }
+    if (!on.has("rail")) return;
+    const width = this.railWidth(zoom);
+    layers.push(
+      new PathLayer({
+        ...path,
+        id: "rail-casing",
+        data: railPaths as never,
+        getColor: this.light < 0.5 ? [9, 14, 17] : [255, 255, 255],
+        getWidth: width + at([[9, 1.4], [12, 2.4], [16, 4]], zoom),
+      } as never),
+      new PathLayer({ ...path, id: "rail", data: this.coloredRail(railPaths), getWidth: width } as never),
+    );
+  }
+
+  private railWidth(zoom: number): number {
+    return at([[9, 1.9], [11, 3.2], [13, 4.8], [15, 6.5], [17, 11]], zoom);
+  }
+
+  /** Sefer arttıkça belirginleşen sokaklar. Renkler ışık değişince bir kez hesaplanır. */
+  private streetData(group: StreetGroup, flows: StreetFlows): object {
+    const known = this.flowData[group];
+    if (known?.light === this.light) return known.data;
+    const color = mixRgb(groupColor(group, NIGHT), groupColor(group, DAY), this.light);
+    const [low, day, night, curve] = STREET_LOOK[group].alpha;
+    const high = night + (day - night) * this.light;
+    const colors = new Uint8Array(flows.count * 4);
+    for (let i = 0; i < flows.count; i++) {
+      colors.set(color, i * 4);
+      colors[i * 4 + 3] = low + (high - low) * flows.weight[i] ** curve;
+    }
+    // Konum dizileri aynı nesne kalınca yüz bin parça ekran kartına yeniden yollanmaz.
+    const previous = known?.data as { attributes: object } | undefined;
+    const data = {
+      length: flows.count,
       attributes: {
-        getPosition: { value: fleet.positions, size: 3 },
-        getFillColor: { value: fleet.colors, size: 4, normalized: true },
+        getSourcePosition: { value: flows.from, size: 3 },
+        getTargetPosition: { value: flows.to, size: 3 },
+        getWidth: { value: flows.weight, size: 1 },
+        ...previous?.attributes,
+        getColor: { value: colors, size: 4, normalized: true },
+      },
+    };
+    this.flowData[group] = { light: this.light, data };
+    return data;
+  }
+
+  private coloredRail(paths: PathData): object {
+    if (this.railData?.light === this.light) return this.railData.data;
+    const colors = new Uint8Array(this.railLine.length * 4).fill(255);
+    this.railLine.forEach((line, i) => {
+      for (let c = 0; c < 3; c++) colors[i * 4 + c] = this.wake[line * 3 + c];
+    });
+    const data = {
+      ...paths,
+      attributes: { ...paths.attributes, getColor: { value: colors, size: 4, normalized: true } },
+    };
+    this.railData = { light: this.light, data };
+    return data;
+  }
+
+  private drawDots(layers: unknown[], name: "road" | "mini", squad: Squad, zoom: number, night: number) {
+    // Gündüz ışıma yok; nokta biraz büyür ve ince beyaz çerçeveyle çizgiden ayrılır.
+    const radius =
+      at([[9, 0.9], [11, 1.5], [13, 3]], zoom) * (1 + 0.45 * (1 - night)) * (name === "mini" && modes.get().has("bus") ? 0.72 : 1);
+    const place = zoom >= ICON_ZOOM ? VEHICLES : BELOW_RAIL;
+    const data = () => ({
+      length: squad.count,
+      attributes: {
+        getPosition: { value: squad.positions, size: 3 },
+        getFillColor: { value: squad.colors, size: 4, normalized: true },
       },
     });
-    if (night > 0.3) {
+    if (night > 0.3 && name === "road") {
       layers.push(
         new ScatterplotLayer({
-          ...base,
-          id: "bus-glow",
+          ...place,
+          id: "road-glow",
           data: data(),
           getRadius: radius * 2.4,
           radiusUnits: "pixels",
@@ -1102,8 +1396,8 @@ export class MapController {
     }
     layers.push(
       new ScatterplotLayer({
-        ...base,
-        id: "bus-dots",
+        ...place,
+        id: `${name}-dots`,
         data: data(),
         getRadius: radius,
         radiusUnits: "pixels",
@@ -1116,34 +1410,36 @@ export class MapController {
     );
   }
 
-  private drawIcons(layers: unknown[], base: object, zoom: number, focused: boolean) {
-    const fleet = this.fleet!;
+  /** Metrobüs gibi sık hatlarda yüzden fazla araç var; uzaktan birbirine girmesinler. */
+  private crowding(count: number, zoom: number): number {
+    return zoom < 13 ? Math.min(1, Math.max(0.5, Math.sqrt(32 / Math.max(1, count)))) : 1;
+  }
+
+  private drawBuses(layers: unknown[], squad: Squad, zoom: number, focused: boolean) {
     const net = this.net!;
     const suffix = this.light < 0.5 ? "night" : "day";
-    const kinds = { bus: `bus-${suffix}`, metro: `metro-${suffix}` };
-    // Metrobüs gibi sık hatlarda yüzden fazla araç var; uzaktan birbirine girmesinler.
-    const crowding = zoom < 13 ? Math.min(1, Math.max(0.5, Math.sqrt(32 / Math.max(1, fleet.count)))) : 1;
+    const metrobus = GROUPS.indexOf("metrobus");
     layers.push(
       new IconLayer({
-        ...base,
-        id: "bus-icons",
+        ...VEHICLES,
+        id: "road-icons",
         data: {
-          length: fleet.count,
+          length: squad.count,
           attributes: {
-            getPosition: { value: fleet.positions, size: 3 },
-            getAngle: { value: fleet.angles, size: 1 },
+            getPosition: { value: squad.positions, size: 3 },
+            getAngle: { value: squad.angles, size: 1 },
           },
         },
-        iconAtlas: this.icon,
-        iconMapping: ICON_MAPPING,
+        iconAtlas: this.atlas.url,
+        iconMapping: this.atlas.icons,
         getIcon: (_: unknown, { index }: { index: number }) =>
-          this.metroLine[net.lineOf[fleet.patterns[index]]] ? kinds.metro : kinds.bus,
+          `${this.groupOf[net.lineOf[squad.patterns[index]]] === metrobus ? "metrobus" : "bus"}-${suffix}`,
         updateTriggers: { getIcon: [suffix] },
         getSize: 12,
         sizeUnits: "meters",
         sizeMinPixels:
           this.scene.kind === "line"
-            ? at([[9.5, 9], [12, 14], [14, 17]], zoom) * crowding
+            ? at([[9.5, 9], [12, 14], [14, 17]], zoom) * this.crowding(squad.count, zoom)
             : at([[9.5, 6.5], [13, focused ? 10 : 8], [15, 14]], zoom),
         sizeMaxPixels: 44,
         billboard: false,
@@ -1151,21 +1447,122 @@ export class MapController {
         pickable: true,
       } as never),
     );
-    // Tek hat seçiliyken kodu her otobüse yazmak gürültü olur.
+  }
+
+  /** Minibüs, vapur ve trenler: altta zeminden ayıran çerçeve, üstte hattın renginde gövde. */
+  private drawShapes(layers: unknown[], name: "mini" | "sea" | "rail", squad: Squad, zoom: number, focused: boolean) {
+    if (!squad.count) return;
+    const net = this.net!;
+    const single = this.scene.kind === "line";
+    const cars = zoom >= CARS_ZOOM;
+    if (name === "rail" && !cars && !focused) {
+      this.drawBeads(layers, squad, zoom);
+      return;
+    }
+    const shapeOf = (pattern: number): Shape => {
+      if (name === "mini") return "mini";
+      if (name === "sea") return "boat";
+      if (!cars) return "railcar";
+      const { mode } = lineOf(net.codes[net.lineOf[pattern]]);
+      return mode === "metro" || mode === "train" ? "train" : "tram";
+    };
+    // Tek hat sahnesinde araç, altındaki çizgiden belirgin biçimde kalın olmalı.
+    const grow = { mini: 1.9, sea: 1.7, rail: cars ? 1.6 : 2.5 }[name];
+    const look = {
+      mini: { meters: 10, pixels: at([[9.5, 5], [13.4, 7.5], [15, 12]], zoom) },
+      sea: { meters: 24, pixels: at([[9, 6.5], [11, 9.5], [13, 13], [15, 18]], zoom) },
+      rail: { meters: 16, pixels: at([[9, 4.2], [11, 6], [13.2, 11], [15, 17]], zoom) },
+    }[name];
+    const pixels = look.pixels * (single ? grow * this.crowding(squad.count, zoom) : focused ? 1 + (grow - 1) / 2 : 1);
+    const data = () => ({
+      length: squad.count,
+      attributes: {
+        getPosition: { value: squad.positions, size: 3 },
+        getAngle: { value: squad.angles, size: 1 },
+        getColor: { value: squad.colors, size: 4, normalized: true },
+      },
+    });
+    const icon = {
+      ...VEHICLES,
+      iconAtlas: this.atlas.url,
+      iconMapping: this.atlas.icons,
+      updateTriggers: { getIcon: [cars] },
+      getSize: look.meters,
+      sizeUnits: "meters",
+      sizeMinPixels: pixels,
+      sizeMaxPixels: 60,
+      billboard: false,
+      alphaCutoff: 0.05,
+    };
+    const { getColor: _, ...bare } = data().attributes;
+    layers.push(
+      new IconLayer({
+        ...icon,
+        id: `${name}-edge`,
+        data: { length: squad.count, attributes: bare },
+        getIcon: (_: unknown, { index }: { index: number }) => `${shapeOf(squad.patterns[index])}-edge`,
+        getColor: this.light < 0.5 ? [8, 13, 16] : [255, 255, 255],
+        pickable: true,
+      } as never),
+      new IconLayer({
+        ...icon,
+        id: `${name}-body`,
+        data: data(),
+        getIcon: (_: unknown, { index }: { index: number }) => `${shapeOf(squad.patterns[index])}-body`,
+      } as never),
+    );
+  }
+
+  /** Uzak zumda trenler: hattın içinde akan küçük ışıklar. Çizgiyi bölmez, noktadan da ayrılır. */
+  private drawBeads(layers: unknown[], squad: Squad, zoom: number) {
+    layers.push(
+      new IconLayer({
+        ...VEHICLES,
+        id: "rail-edge",
+        data: {
+          length: squad.count,
+          attributes: {
+            getPosition: { value: squad.positions, size: 3 },
+            getAngle: { value: squad.angles, size: 1 },
+          },
+        },
+        iconAtlas: this.atlas.url,
+        iconMapping: this.atlas.icons,
+        getIcon: () => "railcar-body",
+        getColor: this.light < 0.5 ? [250, 252, 255, 235] : [255, 255, 255],
+        getSize: this.railWidth(zoom) * at([[10.5, 0.85], [12.5, 1.15]], zoom),
+        sizeUnits: "pixels",
+        billboard: false,
+        alphaCutoff: 0.05,
+        pickable: true,
+      } as never),
+    );
+  }
+
+  /** Aracın üstünde hat kodu; kodu olmayan vapurda gittiği yer. */
+  private drawCodes(layers: unknown[], zoom: number) {
+    // Tek hat seçiliyken kodu her araca yazmak gürültü olur.
     if (zoom < CODE_ZOOM || this.scene.kind === "line" || !this.codeFontReady) return;
-    const codes = Array.from({ length: Math.min(fleet.count, 250) }, (_, i) => ({
-      text: net.codes[net.lineOf[fleet.patterns[i]]],
-      position: [fleet.positions[i * 3], fleet.positions[i * 3 + 1]],
-    }));
+    const net = this.net!;
+    const codes: { text: string; position: Position }[] = [];
+    for (const name of ["rail", "sea", "road", "mini"] as const) {
+      if (name === "mini" && zoom < 15.2) continue;
+      const squad = this.fleet!.squads[name];
+      for (let i = 0; i < squad.count && codes.length < 260; i++) {
+        const pattern = squad.patterns[i];
+        const text = lineOf(net.codes[net.lineOf[pattern]]).code || net.signs[pattern];
+        codes.push({ text, position: [squad.positions[i * 3], squad.positions[i * 3 + 1]] });
+      }
+    }
     const night = this.light < 0.5;
     layers.push(
       new TextLayer({
-        ...base,
-        id: "bus-codes",
+        ...VEHICLES,
+        id: "codes",
         data: codes,
         getText: (d: { text: string }) => d.text,
         getPosition: (d: { position: Position }) => d.position,
-        characterSet: "ABCÇDEFGĞHIİJKLMNOÖPQRSŞTUÜVWXYZ0123456789-./ ",
+        characterSet: LETTERS,
         fontFamily: '"Barlow Semi Condensed", Barlow, sans-serif',
         fontWeight: 600,
         fontSettings: { fontSize: 48, buffer: 6 },
@@ -1182,16 +1579,18 @@ export class MapController {
 
   // --- İşaretçi ---------------------------------------------------------------------
 
-  private busAt(x: number, y: number): number {
+  /** İmlecin altındaki aracın güzergâhı; yoksa -1. */
+  private vehicleAt(x: number, y: number): number {
     if (!this.fleet) return -1;
-    const hit = this.overlay.pickObject({ x, y, radius: 6, layerIds: ["bus-dots", "bus-icons"] });
-    return hit && hit.index >= 0 && hit.index < this.fleet.count
-      ? this.fleet.patterns[hit.index]
-      : -1;
+    const layerIds = ["road-dots", "road-icons", "mini-dots", "mini-edge", "sea-edge", "rail-edge"];
+    const hit = this.overlay.pickObject({ x, y, radius: 6, layerIds });
+    if (!hit?.layer || hit.index < 0) return -1;
+    const squad = this.fleet.squads[hit.layer.id.split("-")[0] as SquadName];
+    return hit.index < squad.count ? squad.patterns[hit.index] : -1;
   }
 
   private stopAt(x: number, y: number): StopInfo | null {
-    const layers = ["scene-ends", "scene-stops", "stops"];
+    const layers = ["scene-ends", "scene-stops", "stops-major", "stops", "stops-mini"];
     const box: [Position, Position] = [
       [x - 5, y - 5],
       [x + 5, y + 5],
@@ -1209,10 +1608,9 @@ export class MapController {
       this.hovering = false;
       if (!this.ready || !this.pointer || this.map.isMoving()) return;
       const { x, y } = this.pointer;
-      const pattern = this.busAt(x, y);
+      const pattern = this.vehicleAt(x, y);
       if (pattern >= 0) {
-        const code = this.net!.codes[this.net!.lineOf[pattern]];
-        this.showTip(x, y, code, this.net!.signs[pattern]);
+        this.showTip(x, y, this.net!.codes[this.net!.lineOf[pattern]], this.net!.signs[pattern]);
         return;
       }
       const stop = this.stopAt(x, y);
@@ -1221,10 +1619,14 @@ export class MapController {
     });
   }
 
-  private showTip(x: number, y: number, code: string, text: string, detail = "") {
+  private showTip(x: number, y: number, lineId: string, text: string, detail = "") {
     const [badge, label] = this.tip.children as unknown as [HTMLElement, HTMLElement];
-    badge.textContent = code;
-    badge.dataset.metro = String(isMetrobus(code));
+    badge.textContent = lineId && labelOf(lineOf(lineId));
+    if (lineId) {
+      const color = colorOf(lineId, this.light < 0.5);
+      badge.style.background = color;
+      badge.style.color = inkOn(color);
+    }
     label.textContent = text;
     if (detail) label.append(Object.assign(document.createElement("small"), { textContent: detail }));
     const { offsetWidth: w, offsetHeight: h } = this.tip;
@@ -1243,7 +1645,7 @@ export class MapController {
   private click(e: MapMouseEvent) {
     const where = { lat: e.lngLat.lat, lon: e.lngLat.lng };
     if (!this.picking) {
-      const pattern = this.busAt(e.point.x, e.point.y);
+      const pattern = this.vehicleAt(e.point.x, e.point.y);
       if (pattern >= 0) {
         this.events.onLine(this.net!.codes[this.net!.lineOf[pattern]], pattern);
         return;

@@ -2,6 +2,21 @@
 
 export type Service = 0 | 6 | 7; // hafta içi, cumartesi, pazar
 
+export type Mode =
+  | "bus"
+  | "metrobus"
+  | "metro"
+  | "tram"
+  | "funicular"
+  | "cable"
+  | "train"
+  | "ferry"
+  | "minibus"
+  | "dolmus";
+
+/** Kullanıcının açıp kapattığı araç grupları. */
+export type Group = "bus" | "metrobus" | "rail" | "ferry" | "minibus";
+
 export interface StopInfo {
   id: number;
   name: string;
@@ -9,6 +24,8 @@ export interface StopInfo {
   lat: number;
   lon: number;
   lineCount: number;
+  /** Otobüs durağı, istasyon, iskele veya minibüs durağı. */
+  kind: "bus" | "rail" | "ferry" | "minibus";
 }
 
 /** İlçe, mahalle, semt veya köy. */
@@ -22,8 +39,17 @@ export interface Place {
 }
 
 export interface LineInfo {
+  /** Bütün türlerde tek: İETT'nin M5 otobüsü "M5", metro "metro:M5". */
+  id: string;
+  /** Yolcunun gördüğü kod; vapurda boş. */
   code: string;
   name: string;
+  mode: Mode;
+  /** Resmî hat rengi; yoksa boş. */
+  color: string;
+  operator: string;
+  source: string;
+  note: string;
   weekdayTrips: number;
 }
 
@@ -58,15 +84,17 @@ export interface Pattern {
   shape: ShapePoint[];
   stops: PatternStop[];
   trips: Record<Service, Trip[]>;
+  /** Kesin saati olmayan hatlarda [ilk, son, kaç saniyede bir]. */
+  bands: Record<Service, [first: number, last: number, every: number][]>;
 }
 
 export interface LineDetail {
-  code: string;
+  id: string;
   name: string;
   patterns: Pattern[];
 }
 
-export type StopDeparture = [time: number, line: string, direction: "G" | "D", headsign: string];
+export type StopDeparture = [time: number, line: string, direction: "G" | "D", headsign: string, loose: 0 | 1];
 
 export interface StopDetail {
   id: number;
@@ -90,6 +118,8 @@ export interface PlanLeg {
   frac: [number, number];
   distance: number;
   stopCount: number;
+  /** Saatleri kesin değil, sıklıktan türetildi. */
+  loose: boolean;
   shape: ShapePoint[];
 }
 
@@ -123,7 +153,7 @@ export interface Plan {
 
 /** Bir yerin çevresindeki hatlar ve duraklar. */
 export interface Around {
-  lines: [code: string, name: string, trips: number][];
+  lines: [id: string, trips: number][];
   stops: { id: number; walk: number }[];
 }
 
@@ -133,15 +163,24 @@ export interface Meta {
   checked_at: number | null;
   timetable_from: string;
   timetable_to: string;
+  metro_from: string;
   lines: number;
   stops: number;
   trips: number;
   changes: null | {
-    added: { line: string; name: string }[];
-    removed: { line: string; name: string }[];
-    rerouted: { line: string; added_stops: string[]; removed_stops: string[] }[];
+    added: { line: string; code: string; name: string }[];
+    removed: { line: string; code: string; name: string }[];
+    rerouted: { line: string; code: string; added_stops: string[]; removed_stops: string[] }[];
     retimed: { line: string; before: number; after: number }[];
   };
+}
+
+/** Metro İstanbul'un anlık duyurusu. */
+export interface LineNotice {
+  line: string;
+  text: string;
+  updated: string;
+  closed: boolean;
 }
 
 export interface LatLon {
@@ -166,11 +205,7 @@ export type Scene =
 
 export interface MapEvents {
   onStop(id: number): void;
-  onLine(code: string, patternId: number): void;
+  onLine(lineId: string, patternId: number): void;
   /** Boş yere tıklama; "haritadan seç" modunda nokta seçimi için. */
   onPoint(at: LatLon): void;
 }
-
-/** Bir hattın metrobüs olup olmadığı; harita ve rozetler aynı rengi kullanır. */
-export const METROBUS = new Set(["34", "34A", "34AS", "34B", "34BZ", "34C", "34G", "34T", "34U", "34Z"]);
-export const isMetrobus = (code: string) => METROBUS.has(code);

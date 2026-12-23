@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { loadAround, loadIndex, loadLine, loadMeta, loadPlan, loadStop, NotFound, type Index } from "./api";
+import {
+  type Index,
+  loadAround,
+  loadIndex,
+  loadLine,
+  loadMeta,
+  loadNotices,
+  loadPlan,
+  loadStop,
+  NotFound,
+} from "./api";
 import { clock } from "./clock";
 import { HomePanel } from "./components/HomePanel";
 import { LinePanel, LineSkeleton, mainPattern } from "./components/LinePanel";
@@ -12,7 +22,9 @@ import { searchNames, useClock } from "./format";
 import { MapController } from "./map/MapController";
 import { loadNetwork, type Network } from "./map/network";
 import { go, goBack, href, useRoute } from "./route";
-import type { Around, LineDetail, Meta, Plan, Scene, StopDetail } from "./types";
+import { labelOf, lineOf } from "./lines";
+import { useModes } from "./modes";
+import type { Around, LineDetail, LineNotice, Meta, Plan, Scene, StopDetail } from "./types";
 
 type Loaded<T> = { key: string; value: T | null; error: "missing" | "failed" | null };
 
@@ -43,14 +55,16 @@ export function App() {
   const [index, setIndex] = useState<Index | null>(null);
   const [net, setNet] = useState<Network | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [notices, setNotices] = useState<LineNotice[]>([]);
+  const groups = useModes();
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState(-1);
   const [picking, setPicking] = useState<End | null>(null);
 
   const names = useMemo(() => index && searchNames(index), [index]);
 
-  const line = useLoaded<LineDetail>(route.view === "line" ? route.code : null, (s) =>
-    loadLine((route as { code: string }).code, s),
+  const line = useLoaded<LineDetail>(route.view === "line" ? route.id : null, (s) =>
+    loadLine((route as { id: string }).id, s),
   );
   const stop = useLoaded<StopDetail>(route.view === "stop" ? `${route.id}/${service}` : null, (s) =>
     loadStop((route as { id: number }).id, service, s),
@@ -62,8 +76,8 @@ export function App() {
   const from = route.view === "plan" ? route.from : null;
   const to = route.view === "plan" ? route.to : null;
   const plan = useLoaded<Plan>(
-    from && to ? `${href(route)}/${service}` : null,
-    (s) => loadPlan(from!, to!, service, s),
+    from && to ? `${href(route)}/${service}/${[...groups].sort().join()}` : null,
+    (s) => loadPlan(from!, to!, service, groups, s),
   );
 
   // Haritadan gelen olaylar her zaman güncel ekrana göre yorumlanır.
@@ -80,7 +94,7 @@ export function App() {
   useEffect(() => {
     const controller = new MapController(host.current!, {
       onStop: (id) => go({ view: "stop", id }),
-      onLine: (code, pattern) => go({ view: "line", code, pattern }),
+      onLine: (id, pattern) => go({ view: "line", id, pattern }),
       onPoint: (at) => onPoint.current(at),
     });
     controller.onDaylight((k) => {
@@ -88,16 +102,18 @@ export function App() {
     });
     setMap(controller);
     const fail = () => setFailed(true);
-    loadIndex().then((i) => {
+    const index = loadIndex().then((i) => {
       setIndex(i);
       controller.setStops(i.stops);
-    }, fail);
-    loadNetwork().then((n) => {
+    });
+    // Ağın renkleri hat dizininden gelir; ikisi birlikte inse de önce dizin işlenir.
+    Promise.all([loadNetwork(), index]).then(([n]) => {
       setNet(n);
       controller.setNetwork(n);
       clock.sweepIn();
     }, fail);
     loadMeta().then(setMeta, () => {});
+    loadNotices().then(setNotices, () => {});
     return () => controller.destroy();
   }, []);
 
@@ -109,7 +125,13 @@ export function App() {
       map.setPadding(
         wide
           ? { left: box.right + 24, right: 72, top: 32, bottom: 168 }
-          : { left: 24, right: 24, top: 150, bottom: innerHeight - box.top + 16 },
+          : {
+              left: 24,
+              right: 24,
+              // A ve B işaretleri noktanın üstünde durur; saat çubuğunun altında kalmasınlar.
+              top: document.querySelector(".dock")!.getBoundingClientRect().bottom + 44,
+              bottom: innerHeight - box.top + 16,
+            },
       );
     };
     fit();
@@ -179,24 +201,28 @@ export function App() {
           )}
         </header>
         {failed ? (
-          <Notice>Otobüs verisi yüklenemedi. Sunucunun çalıştığından emin olup sayfayı yenile.</Notice>
+          <Notice>Ulaşım verisi yüklenemedi. Sunucunun çalıştığından emin olup sayfayı yenile.</Notice>
         ) : !index || !names ? (
           <p className="hint pad">Hatlar yükleniyor…</p>
         ) : route.view === "home" ? (
-          <HomePanel index={index} names={names} meta={meta} />
+          <HomePanel index={index} names={names} meta={meta} notices={notices} />
         ) : route.view === "line" ? (
           line.error ? (
-            <Notice>{line.error === "missing" ? `${route.code} diye bir hat yok.` : "Hat yüklenemedi, tekrar dene."}</Notice>
+            <Notice>{line.error === "missing" ? `${labelOf(lineOf(route.id))} diye bir hat yok.` : "Hat yüklenemedi, tekrar dene."}</Notice>
           ) : line.value && pattern ? (
-            <LinePanel line={line.value} pattern={pattern} />
+            <LinePanel
+              line={line.value}
+              pattern={pattern}
+              notice={notices.find((n) => n.line === route.id)}
+            />
           ) : (
-            <LineSkeleton code={route.code} />
+            <LineSkeleton id={route.id} />
           )
         ) : route.view === "stop" ? (
           stop.error ? (
             <Notice>{stop.error === "missing" ? "Böyle bir durak yok." : "Durak yüklenemedi, tekrar dene."}</Notice>
           ) : stop.value ? (
-            <StopPanel stop={stop.value} />
+            <StopPanel stop={stop.value} info={index.stopById.get(route.id)} stops={index.stops} />
           ) : (
             <p className="hint pad">{index.stopById.get(route.id)?.name ?? "Durak"} yükleniyor…</p>
           )

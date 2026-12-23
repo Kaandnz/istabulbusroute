@@ -8,15 +8,18 @@ export interface Palette {
   road: string;
   roadMajor: string;
   roadCasing: string;
-  rail: string;
-  ferry: string;
+  track: string;
+  seaLane: string;
   label: string;
   labelSoft: string;
   labelWater: string;
   halo: string;
-  /** Otobüs ve metrobüs: rota çizgisi, nokta, rozet. */
+  /** Araç gruplarının renkleri. `rail` yalnızca grup simgesi içindir; her hattın kendi rengi var. */
   bus: string;
-  metro: string;
+  metrobus: string;
+  rail: string;
+  ferry: string;
+  minibus: string;
 }
 
 export const DAY: Palette = {
@@ -27,14 +30,17 @@ export const DAY: Palette = {
   road: "#FFFFFF",
   roadMajor: "#FFFFFF",
   roadCasing: "#CFD8D9",
-  rail: "#B4C0C4",
-  ferry: "#7FAEBB",
+  track: "#B4C0C4",
+  seaLane: "#7FAEBB",
   label: "#24353D",
   labelSoft: "#62747C",
   labelWater: "#3F7787",
   halo: "#F6F8F7",
   bus: "#CF1F2E",
-  metro: "#006D9C",
+  metrobus: "#0077B0",
+  rail: "#24353D",
+  ferry: "#5344AE",
+  minibus: "#2E7D4F",
 };
 
 export const NIGHT: Palette = {
@@ -45,12 +51,15 @@ export const NIGHT: Palette = {
   road: "#222E36",
   roadMajor: "#2D3B45",
   roadCasing: "#0F161B",
-  rail: "#33434D",
-  ferry: "#1E4858",
+  track: "#33434D",
+  seaLane: "#1E4858",
   label: "#D5DFE3",
   labelSoft: "#83969F",
   labelWater: "#4D8596",
   halo: "#0E1519",
   bus: "#F0A000",
-  metro: "#1FA3C7",
+  metrobus: "#1FA3C7",
+  rail: "#D5DFE3",
+  ferry: "#8C7BFF",
+  minibus: "#3FA65A",
 };

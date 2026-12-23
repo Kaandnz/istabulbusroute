@@ -30,15 +30,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import changes
 import fetch
-from clean import Pattern, Stop, load_patterns, load_stops
+from clean import Line, Pattern, Stop, load_patterns, load_stops
+from geometry import pack_shape
 from places import Place, load_places
-from roads import RoadNetwork, norm_ref, simplify, to_latlon, to_xy
+from rail import load_rail
+from roads import RoadNetwork, norm_ref, to_xy
+from transit import load_transit
 
 BUILD = fetch.ROOT / "data" / "build"
 
-CRUISE = 7.0  # m/sn; yalnızca duraklar arası süreyi paylaştırmak için, toplam süre tarifeden gelir
-DWELL = 15.0  # durak başına sn
-SHAPE_TOLERANCE = 2.5  # m
 MAX_WORKERS = 7
 KEEP_VERSIONS = 3  # geri dönebilmek için saklanan sürüm sayısı
 
@@ -46,9 +46,15 @@ SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE stops (
     id INTEGER PRIMARY KEY, code TEXT, name TEXT, towards TEXT, lat REAL, lon REAL,
-    line_count INTEGER
+    line_count INTEGER, kind TEXT
 );
-CREATE TABLE lines (code TEXT PRIMARY KEY, name TEXT, weekday_trips INTEGER, all_trips INTEGER);
+CREATE TABLE lines (
+    id TEXT PRIMARY KEY, code TEXT, name TEXT, mode TEXT, operator TEXT, color TEXT, source TEXT,
+    note TEXT, weekday_trips INTEGER, all_trips INTEGER
+);
+CREATE TABLE bands (
+    pattern_id INTEGER, service INTEGER, first INTEGER, last INTEGER, every INTEGER
+);
 CREATE TABLE patterns (
     id INTEGER PRIMARY KEY, line TEXT, direction TEXT, name TEXT, note TEXT,
     first_stop TEXT, last_stop TEXT, headsign TEXT, turn_seq INTEGER, ring INTEGER, length_m REAL, straight_m REAL, trip_count INTEGER,
@@ -64,6 +70,7 @@ CREATE TABLE trips (pattern_id INTEGER, service INTEGER, start INTEGER, duration
 INDEXES = """
 CREATE INDEX idx_ps_stop ON pattern_stops (stop_id, pattern_id, seq, frac, dist_m);
 CREATE INDEX idx_patterns_line ON patterns (line);
+CREATE INDEX idx_bands ON bands (pattern_id, service);
 CREATE INDEX idx_trips ON trips (pattern_id, service, start);
 """
 
@@ -108,41 +115,10 @@ def turning_point(pattern: Pattern) -> tuple[int, str, bool]:
 
 
 def shape_pattern(pattern: Pattern, cache: dict, ways: set[int]) -> dict:
-    """Güzergâhı yola oturtur; her nokta için mesafe ve seferin süre oranını hesaplar."""
+    """İETT güzergâhını duraklarından yola oturtur."""
     xy = [to_xy(_stops[s].lat, _stops[s].lon) for s in pattern.stops]
     line, at, jumps = _net.match(xy, ways, cache, list(pattern.stops))
-    points = [line[0]]
-    stop_at = [0]
-    for a, b in zip(at, at[1:]):
-        section = simplify(line[a : b + 1], SHAPE_TOLERANCE)
-        points += section[1:] if len(section) > 1 else [line[b]]
-        stop_at.append(len(points) - 1)
-    dist = np.zeros(len(points))
-    pts = np.array(points)
-    dist[1:] = np.cumsum(np.hypot(*(pts[1:] - pts[:-1]).T))
-    clock = dist / CRUISE
-    for i in stop_at[1:-1]:
-        clock[i + 1 :] += DWELL
-    total = clock[-1] or 1.0
-    frac = clock / total
-    lonlat = np.array([to_latlon(x, y)[::-1] for x, y in points])
-    shape = np.zeros((len(points), 3), dtype="<i4")
-    shape[:, :2] = np.round(lonlat * 1e6)
-    shape[:, 2] = np.round(frac * 65535)
-    return {
-        "shape": shape.tobytes(),
-        # (mesafe, süre oranı, bu durağa kuş uçuşu mu gelindi)
-        "stops": [
-            (float(dist[i]), float(frac[i]), int(jump))
-            for i, jump in zip(stop_at, [False, *jumps])
-        ],
-        # Kuş uçuşu çizilen kısımların nokta aralıkları
-        "gaps": [(a + 1, b) for a, b, j in zip(stop_at, stop_at[1:], jumps) if j],
-        "length": float(dist[-1]),
-        "straight": float(
-            sum(dist[b] - dist[a] for a, b, j in zip(stop_at, stop_at[1:], jumps) if j)
-        ),
-    }
+    return pack_shape(line, at, jumps)
 
 
 def shape_line(job: tuple[str, list[Pattern]]) -> list[dict]:
@@ -166,16 +142,28 @@ def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> 
         (vertices[:, :2] / 1e6).astype("<f4").tobytes(),
         vertices[:, 2].astype("<u4").tobytes(),
     ]
-    counts = {}
+    counts, band_counts = {}, {}
     for service in services:
+        # "10 dakikada bir" kalkan hatların seferleri tek tek değil, aralık olarak yazılır;
+        # tarayıcı açar. Minibüsler böylece dosyayı ikiye katlamaz.
         trips = sorted(
             (start, duration, i)
             for i, p in enumerate(patterns)
+            if not p.bands
             for s, start, duration in p.trips
             if s == service and duration > 0
         )
         counts[service] = len(trips)
-        chunks.append(np.array(trips, dtype="<u4").T.tobytes())  # start[], duration[], pattern[]
+        chunks.append(np.array(trips, dtype="<u4").reshape(-1, 3).T.tobytes())
+        bands = [
+            (first, last, every, p.trips[0][2], i)
+            for i, p in enumerate(patterns)
+            if p.bands and p.trips
+            for s, first, last, every in p.bands
+            if s == service
+        ]
+        band_counts[service] = len(bands)
+        chunks.append(np.array(bands, dtype="<u4").reshape(-1, 5).tobytes())
     signs = [turning_point(p) for p in patterns]
     header = json.dumps(
         {
@@ -183,6 +171,7 @@ def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> 
             "patterns": len(patterns),
             "vertices": len(vertices),
             "trips": counts,
+            "bands": band_counts,
             "signs": [
                 f"{name} ring" if ring and not name.endswith("Ring") else name
                 for _, name, ring in signs
@@ -200,7 +189,13 @@ def write_network(folder: Path, patterns: list[Pattern], shapes: list[dict]) -> 
 
 
 def write_database(
-    folder: Path, stops, patterns: list[Pattern], shapes, places: list[Place], meta: dict
+    folder: Path,
+    lines: dict[str, Line],
+    stops: dict[int, Stop],
+    patterns: list[Pattern],
+    shapes: list[dict],
+    places: list[Place],
+    meta: dict,
 ) -> None:
     lines_at = defaultdict(set)
     by_line = defaultdict(list)
@@ -211,20 +206,21 @@ def write_database(
     db = sqlite3.connect(folder / "otobus.sqlite")
     db.executescript(SCHEMA)
     db.executemany(
-        "INSERT INTO stops VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO stops VALUES (?,?,?,?,?,?,?,?)",
         [
-            (s.id, s.code, s.name, s.towards, s.lat, s.lon, len(lines_at[s.id]))
+            (s.id, s.code, s.name, s.towards, s.lat, s.lon, len(lines_at[s.id]), s.kind)
             for s in stops.values()
             if s.id in lines_at and s.lat is not None
         ],
     )
-    for code, group in by_line.items():
-        main = max(group, key=lambda p: (len(p.trips), p.direction == "G"))
+    for lid, group in by_line.items():
+        x = lines[lid]
         weekday = sum(t[0] == 0 for p in group for t in p.trips)
         total = sum(len(p.trips) for p in group)
-        # 34G gibi birkaç hattın adı dosyada boş; uç duraklarından kur.
-        name = main.name or f"{stops[main.stops[0]].name} – {stops[main.stops[-1]].name}"
-        db.execute("INSERT INTO lines VALUES (?,?,?,?)", (code, name, weekday, total))
+        db.execute(
+            "INSERT INTO lines VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (x.id, x.code, x.name, x.mode, x.operator, x.color, x.source, x.note, weekday, total),
+        )
     for i, (p, s) in enumerate(zip(patterns, shapes)):
         turn, headsign, ring = turning_point(p)
         db.execute(
@@ -239,6 +235,7 @@ def write_database(
             [(i, n, sid, *s["stops"][n]) for n, sid in enumerate(p.stops)],
         )
         db.executemany("INSERT INTO trips VALUES (?,?,?,?)", [(i, *t) for t in p.trips])
+        db.executemany("INSERT INTO bands VALUES (?,?,?,?,?)", [(i, *b) for b in p.bands])
     db.executemany(
         "INSERT INTO places VALUES (?,?,?,?,?,?)",
         [(p.id, p.name, p.kind, p.district, p.lat, p.lon) for p in places],
@@ -263,6 +260,22 @@ def publish(version: str) -> None:
     part = pointer.with_suffix(".part")
     part.write_text(version)
     os.replace(part, pointer)
+
+
+METROBUS = {"34", "34A", "34AS", "34B", "34BZ", "34C", "34G", "34T", "34U", "34Z"}
+
+
+def iett_lines(patterns: list[Pattern]) -> dict[str, Line]:
+    groups = defaultdict(list)
+    for p in patterns:
+        groups[p.line].append(p)
+    lines = {}
+    for code, group in groups.items():
+        main = max(group, key=lambda p: (len(p.trips), p.direction == "G"))
+        # 34G gibi birkaç hattın adı dosyada boş; uç duraklarından kur.
+        name = main.name or f"{_stops[main.stops[0]].name} – {_stops[main.stops[-1]].name}"
+        lines[code] = Line(code, code, name, "metrobus" if code in METROBUS else "bus")
+    return lines
 
 
 def used_stops(stops: dict[int, Stop], patterns: list[Pattern]) -> dict[int, Stop]:
@@ -292,7 +305,18 @@ def build(sources: list[dict]) -> tuple[str, dict]:
         paths["iett-routes"], paths["iett-trips"], paths["iett-stop_times"]
     )
     repaired = repair_missing_stops(_stops, patterns)
-    log(f"{len(patterns)} güzergâh, {report['trips']} sefer okundu")
+    log(f"İETT: {len(patterns)} güzergâh, {report['trips']} sefer")
+    lines = iett_lines(patterns)
+    rail_lines, rail_patterns, rail_stops = load_rail(
+        paths["metro-istanbul"], paths["rail-lines"], paths["rail-stops"]
+    )
+    other_lines, other_patterns, other_stops, other_report = load_transit(paths)
+    _stops |= rail_stops | other_stops
+    lines |= {x.id: x for x in rail_lines + other_lines}
+    log(
+        f"raylı {len(rail_lines)} hat; vapur, Marmaray, minibüs, dolmuş {len(other_lines)} hat"
+        f" (kalktığı için alınmayan {other_report.get('gone', 0)})"
+    )
     _net = RoadNetwork(paths["osm-bus-routes"])
     log(f"yol ağı: {len(_net.geom)} kenar")
 
@@ -306,30 +330,39 @@ def build(sources: list[dict]) -> tuple[str, dict]:
         results = pool.map(shape_line, jobs, chunksize=1)
     patterns = [p for _, group in jobs for p in group]
     shapes = [s for group in results for s in group]
+    straight = sum(s["straight"] for s in shapes) / sum(s["length"] for s in shapes)
     log(f"rotalar yola oturtuldu ({workers} çekirdek)")
+    ready = rail_patterns + other_patterns
+    patterns += ready
+    shapes += [p.shape for p in ready]
 
-    places = load_places(paths["osm-places"], used_stops(_stops, patterns))
+    served = used_stops(_stops, patterns)
+    places = load_places(paths["osm-places"], served)
     calendar = paths["iett-calendar"].read_text("utf-8-sig").splitlines()[1].split(";")
-    length = sum(s["length"] for s in shapes)
-    straight = sum(s["straight"] for s in shapes)
+    modes = defaultdict(int)
+    for x in lines.values():
+        modes[x.mode] += 1
     meta = {
         "built_at": dt.datetime.now().isoformat(timespec="seconds"),
         "sources": {s["source"]: s["version"] for s in sources},
         "timetable_from": calendar[-2],
         "timetable_to": calendar[-1],
-        "lines": len(groups),
-        "stops": len({s for p in patterns for s in p.stops}),
+        "metro_from": json.loads(paths["metro-istanbul"].read_text())["fetched"],
+        "lines": len(lines),
+        "modes": modes,
+        "stops": len(served),
         "places": len(places),
         "patterns": len(patterns),
-        "trips": report["trips"],
+        "trips": sum(len(p.trips) for p in patterns),
         "zero_duration_trips": report["zero_duration"],
+        "gone_lines": other_report.get("gone", 0),
         "repaired_stops": repaired,
-        "straight_share": round(straight / length, 4),
+        "straight_share": round(straight, 4),
     }
     version = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     folder = BUILD / version
     folder.mkdir(parents=True)
-    write_database(folder, _stops, patterns, shapes, places, meta)
+    write_database(folder, lines, _stops, patterns, shapes, places, meta)
     write_network(folder, patterns, shapes)
     log(f"yazıldı: {folder.relative_to(fetch.ROOT)}")
     return version, meta

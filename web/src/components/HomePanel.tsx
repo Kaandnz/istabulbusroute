@@ -1,22 +1,48 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { Index } from "../api";
-import { fold, number, placeKind, score, searchAreas, type SearchNames, towardsText } from "../format";
+import { fold, kindRank, number, placeKind, score, searchAreas, type SearchNames, towardsText } from "../format";
+import { GROUP_NAMES, GROUP_OF, GROUPS, MODE_NAMES } from "../lines";
+import { useModes } from "../modes";
 import { href } from "../route";
-import type { Meta } from "../types";
-import { Badge, Icon, Notice } from "./ui";
+import type { Group, LineInfo, LineNotice, Meta } from "../types";
+import { Alert, Badge, Icon, Notice, StopMark } from "./ui";
 
-export function HomePanel(props: { index: Index; names: SearchNames; meta: Meta | null }) {
+const FIRST_LINES: Record<Group, number> = { bus: 6, metrobus: 0, rail: 0, ferry: 5, minibus: 4 };
+const RAIL_ORDER = ["metro", "train", "tram", "funicular", "cable"];
+const byCode = (a: LineInfo, b: LineInfo) =>
+  RAIL_ORDER.indexOf(a.mode) - RAIL_ORDER.indexOf(b.mode) ||
+  a.code.localeCompare(b.code, "tr", { numeric: true });
+
+export function HomePanel(props: {
+  index: Index;
+  names: SearchNames;
+  meta: Meta | null;
+  notices: LineNotice[];
+}) {
   const { index, names, meta } = props;
+  const active = useModes();
   const [text, setText] = useState("");
   const query = useDeferredValue(fold(text));
 
   const found = useMemo(() => {
     if (!query) return null;
     const lines = index.lines
-      .map((l) => ({ l, s: Math.max(score(fold(l.code), query) * 2, score(fold(l.name), query)) }))
+      .map((l) => ({
+        l,
+        s: Math.max(
+          score(fold(l.code), query) * 2,
+          score(fold(l.name), query),
+          score(fold(MODE_NAMES[l.mode]), query),
+        ),
+      }))
       .filter((x) => x.s > 0)
-      .sort((a, b) => b.s - a.s || b.l.weekdayTrips - a.l.weekdayTrips)
-      .slice(0, 12)
+      .sort(
+        (a, b) =>
+          b.s - a.s ||
+          order(GROUP_OF[a.l.mode]) - order(GROUP_OF[b.l.mode]) ||
+          b.l.weekdayTrips - a.l.weekdayTrips,
+      )
+      .slice(0, 14)
       .map((x) => x.l);
     const stops =
       query.length < 2
@@ -24,53 +50,50 @@ export function HomePanel(props: { index: Index; names: SearchNames; meta: Meta 
         : index.stops
             .map((stop, i) => ({ stop, s: score(names.stops[i], query) }))
             .filter((x) => x.s > 0)
-            .sort((a, b) => b.s - a.s || b.stop.lineCount - a.stop.lineCount)
+            .sort(
+              (a, b) =>
+                b.s - a.s ||
+                kindRank(a.stop.kind) - kindRank(b.stop.kind) ||
+                b.stop.lineCount - a.stop.lineCount,
+            )
             .slice(0, 8)
             .map((x) => x.stop);
     return { lines, stops, areas: searchAreas(index.places, names, query) };
   }, [query, index, names]);
 
-  const lines = found ? found.lines : index.lines.slice(0, 9);
+  const groups = useMemo(() => {
+    const out = Object.fromEntries(GROUPS.map((g) => [g, [] as LineInfo[]])) as Record<Group, LineInfo[]>;
+    for (const l of index.lines) out[GROUP_OF[l.mode]].push(l);
+    return out;
+  }, [index]);
+
   // "500" hat aramasıdır, "beşiktaş" çoğunlukla durak.
   const stopsFirst = !/\d/.test(query);
-
-  const lineList = lines.length > 0 && (
-      <section>
-        <h2>{found ? "Hatlar" : "En sık sefer yapan hatlar"}</h2>
-        <ul className="rows">
-          {lines.map((l) => (
-            <li key={l.code}>
-              <a className="row" href={href({ view: "line", code: l.code, pattern: null })}>
-                <Badge code={l.code} />
-                <span className="row-main">{l.name}</span>
-                <span className="row-side" title="Hafta içi sefer sayısı">
-                  {number.format(l.weekdayTrips)} sefer
-                </span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
+  const lineList = found && found.lines.length > 0 && (
+    <section>
+      <h2>Hatlar</h2>
+      <LineRows lines={found.lines} />
+    </section>
+  );
   const stopList = found && found.stops.length > 0 && (
-      <section>
-        <h2>Duraklar</h2>
-        <ul className="rows">
-          {found.stops.map((s) => (
-            <li key={s.id}>
-              <a className="row" href={href({ view: "stop", id: s.id })}>
-                <span className="stop-mark" />
-                <span className="row-main">
-                  {s.name}
-                  {s.towards && <small>{towardsText(s.towards)}</small>}
-                </span>
-                <span className="row-side">{s.lineCount} hat</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
+    <section>
+      <h2>Durak, istasyon ve iskeleler</h2>
+      <ul className="rows">
+        {found.stops.map((s) => (
+          <li key={s.id}>
+            <a className="row" href={href({ view: "stop", id: s.id })}>
+              <StopMark kind={s.kind} />
+              <span className="row-main">
+                {s.name}
+                {s.towards && <small>{towardsText(s.towards)}</small>}
+              </span>
+              <span className="row-side">{s.lineCount} hat</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 
   return (
     <>
@@ -80,8 +103,8 @@ export function HomePanel(props: { index: Index; names: SearchNames; meta: Meta 
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Mahalle, durak veya hat no"
-          aria-label="Mahalle, ilçe, durak veya hat ara"
+          placeholder="Mahalle, durak, iskele veya hat"
+          aria-label="Mahalle, ilçe, durak, istasyon, iskele veya hat ara"
           autoComplete="off"
           spellCheck={false}
         />
@@ -110,39 +133,110 @@ export function HomePanel(props: { index: Index; names: SearchNames; meta: Meta 
         {found && !found.lines.length && !found.stops.length && !found.areas.length && (
           <Notice>“{text.trim()}” için mahalle, durak veya hat bulunamadı.</Notice>
         )}
+        {!found && (
+          <>
+            {props.notices.map((n) => (
+              <a key={n.line} className="brief" href={href({ view: "line", id: n.line, pattern: null })}>
+                <Alert>
+                  <b>{n.line.replace("metro:", "")}:</b> {n.text}
+                </Alert>
+              </a>
+            ))}
+            {(["rail", "metrobus"] as const).map(
+              (g) =>
+                active.has(g) && (
+                  <section key={g}>
+                    <h2>{g === "rail" ? "Metro, tramvay ve Marmaray" : "Metrobüs"}</h2>
+                    <div className="chips open">
+                      {[...groups[g]].sort(byCode).map((l) => (
+                        <a key={l.id} href={href({ view: "line", id: l.id, pattern: null })}>
+                          <Badge id={l.id} />
+                        </a>
+                      ))}
+                    </div>
+                  </section>
+                ),
+            )}
+            {(["ferry", "bus", "minibus"] as const).map(
+              (g) => active.has(g) && <GroupList key={g} group={g} lines={groups[g]} />,
+            )}
+          </>
+        )}
       </div>
       {meta && <DataNote meta={meta} />}
     </>
   );
 }
 
-const longDate = (yyyymmdd: string) =>
-  new Date(
-    Number(yyyymmdd.slice(0, 4)),
-    Number(yyyymmdd.slice(4, 6)) - 1,
-    Number(yyyymmdd.slice(6, 8)),
+const order = (g: Group) => ["rail", "metrobus", "ferry", "bus", "minibus"].indexOf(g);
+
+function GroupList({ group, lines }: { group: Group; lines: LineInfo[] }) {
+  const [count, setCount] = useState(FIRST_LINES[group]);
+  return (
+    <section>
+      <h2>
+        {group === "ferry" ? "En sık vapurlar" : group === "bus" ? "En sık otobüsler" : GROUP_NAMES[group]}
+      </h2>
+      <LineRows lines={lines.slice(0, count)} />
+      {lines.length > count && (
+        <button type="button" className="more" onClick={() => setCount(count + 20)}>
+          {number.format(lines.length - count)} hat daha
+        </button>
+      )}
+    </section>
   );
+}
+
+const LineRows = ({ lines }: { lines: LineInfo[] }) => (
+  <ul className="rows">
+    {lines.map((l) => (
+      <li key={l.id}>
+        <a className="row" href={href({ view: "line", id: l.id, pattern: null })}>
+          <Badge id={l.id} />
+          <span className="row-main">{l.name}</span>
+          <span className="row-side" title="Hafta içi sefer sayısı, iki yön">
+            {number.format(l.weekdayTrips)} sefer
+          </span>
+        </a>
+      </li>
+    ))}
+  </ul>
+);
+
+const day = (yyyymmdd: string) => {
+  const s = yyyymmdd.replaceAll("-", "");
+  return new Date(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
+};
 const dateText = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "long", year: "numeric" });
 
 function DataNote({ meta }: { meta: Meta }) {
-  const from = longDate(meta.timetable_from);
-  const to = longDate(meta.timetable_to);
+  const to = day(meta.timetable_to);
   const expired = to.getTime() + 86400_000 < Date.now();
   const c = meta.changes;
   const changed = c && c.added.length + c.removed.length + c.rerouted.length > 0;
   return (
     <footer className="data-note">
-      {expired ? (
-        <p>
-          <strong>Bu tarifenin süresi {dateText.format(to)} tarihinde doldu.</strong> İBB yenisini
-          yayımlayınca kendiliğinden güncellenir.
-        </p>
-      ) : (
-        <p>
-          {dateText.format(from)} tarihli İETT tarifesi. Ara durak saatleri yaklaşıktır, trafiği
-          içermez.
-        </p>
-      )}
+      <details>
+        <summary>
+          {expired
+            ? `Otobüs tarifesinin süresi ${dateText.format(to)} tarihinde doldu`
+            : "Saatler tarifeden, trafik yok. Hangi tarife?"}
+        </summary>
+        <ul>
+          <li>
+            <b>Otobüs, metrobüs:</b> İETT, {dateText.format(day(meta.timetable_from))}. Ara duraklar
+            yaklaşık.
+          </li>
+          <li>
+            <b>Metro, tramvay:</b> Metro İstanbul, {dateText.format(day(meta.metro_from))}. Ara
+            istasyonlar yaklaşık.
+          </li>
+          <li>
+            <b>Vapur, Marmaray, minibüs, dolmuş:</b> İBB'nin 2024 tarifesi; daha yenisi yayımlanmadı.
+          </li>
+          <li>Yeni dosya yayımlanınca kendiliğinden güncellenir.</li>
+        </ul>
+      </details>
       {changed && (
         <details>
           <summary>
@@ -152,17 +246,18 @@ function DataNote({ meta }: { meta: Meta }) {
           <ul>
             {c.added.map((x) => (
               <li key={`+${x.line}`}>
-                <a href={href({ view: "line", code: x.line, pattern: null })}>{x.line}</a> eklendi: {x.name}
+                <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || "Vapur"}</a> eklendi:{" "}
+                {x.name}
               </li>
             ))}
             {c.removed.map((x) => (
               <li key={`-${x.line}`}>
-                {x.line} kalktı: {x.name}
+                {x.code || "Vapur"} kalktı: {x.name}
               </li>
             ))}
             {c.rerouted.map((x) => (
               <li key={`~${x.line}`}>
-                <a href={href({ view: "line", code: x.line, pattern: null })}>{x.line}</a>:{" "}
+                <a href={href({ view: "line", id: x.line, pattern: null })}>{x.code || "Vapur"}</a>:{" "}
                 {x.added_stops.length} yeni, {x.removed_stops.length} kalkan durak
               </li>
             ))}

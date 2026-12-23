@@ -15,12 +15,15 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .data import BUILD, ROOT, SERVICES, Live
+from .journeys import ALL_GROUPS
+from .notices import Notices
 
 CHECK_EVERY = 24 * 3600
 CHECK_STAMP = BUILD / "last_check"
 UPDATE_LOG = ROOT / "data" / "update.log"
 
 live = Live()
+notices = Notices()
 
 
 def update_loop() -> None:
@@ -50,7 +53,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="İstanbul Otobüs", lifespan=lifespan)
+app = FastAPI(title="İstanbul Ulaşım", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=2000, compresslevel=5)
 
 
@@ -85,9 +88,9 @@ def network(request: Request) -> Response:
     )
 
 
-@app.get("/api/lines/{code}")
-def line(code: str) -> dict:
-    found = live.get().line(code)
+@app.get("/api/lines/{line_id}")
+def line(line_id: str) -> dict:
+    found = live.get().line(line_id)
     if not found:
         raise HTTPException(404, "Böyle bir hat yok")
     return found
@@ -99,6 +102,11 @@ def stop(stop_id: int, day: int = 0) -> dict:
     if not found:
         raise HTTPException(404, "Böyle bir durak yok")
     return found
+
+
+@app.get("/api/notices")
+def metro_notices() -> list[dict]:
+    return notices.get()
 
 
 @app.get("/api/around")
@@ -115,8 +123,10 @@ def plan(
     to_lat: float = Query(ge=40, le=42),
     to_lon: float = Query(ge=27, le=31),
     day: int = 0,
+    modes: str = "",
 ) -> dict:
-    return live.get().plan((from_lat, from_lon), (to_lat, to_lon), check_service(day))
+    groups = frozenset(modes.split(",")) & ALL_GROUPS if modes else ALL_GROUPS
+    return live.get().plan((from_lat, from_lon), (to_lat, to_lon), check_service(day), groups)
 
 
 if (ROOT / "web" / "dist").exists():

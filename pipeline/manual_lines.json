@@ -1,0 +1,31 @@
+[
+  {
+    "id": "metro:M11",
+    "code": "M11",
+    "name": "Gayrettepe – İstanbul Havalimanı – Halkalı",
+    "mode": "metro",
+    "color": "#8E5A9B",
+    "operator": "TCDD Taşımacılık",
+    "note": "Resmî tarife bulunamadı. 15 dakikalık sıklık ve 57 dakikalık süre Vikipedi'den (Aralık 2026), saatler yaklaşıktır.",
+    "drawing": "M11",
+    "minutes": 57,
+    "bands": [{ "days": [0, 6, 7], "from": "06:00", "to": "24:00", "every": 15 }],
+    "stops": [
+      { "name": "Gayrettepe", "as": "Gayrettepe" },
+      { "name": "Kağıthane", "as": "Kağıthane" },
+      { "name": "Hasdal", "as": "Hasdal" },
+      { "name": "Kemerburgaz", "as": "Kemerburgaz" },
+      { "name": "Göktürk", "as": "Göktürk" },
+      { "name": "İhsaniye", "as": "İhsaniye" },
+      { "name": "İstanbul Havalimanı", "as": "Yeni Havalimanı - 1" },
+      { "name": "Kargo Terminali", "as": "Kargo Terminali" },
+      { "name": "Taşoluk", "as": "Taşoluk" },
+      { "name": "Arnavutköy Hastane", "as": "Arnavutköy" },
+      { "name": "İbn Haldun Üniversitesi", "as": "Fenertepe" },
+      { "name": "Kayaşehir", "as": "Kayaşehir Merkez" },
+      { "name": "Olimpiyatköy", "as": "Olimpiyat" },
+      { "name": "Halkalı Stadı", "as": "Tema Park" },
+      { "name": "Halkalı", "as": "Halkalı" }
+    ]
+  }
+]
