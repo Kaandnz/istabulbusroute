@@ -57,6 +57,11 @@ const known = (towards: string) =>
 export const towardsText = (towards: string) =>
   /peron|son ?durak|istasyon|iskele|durağı|\(/i.test(towards) ? known(towards) : t("{place} yönü", { place: towards });
 
+/** Vapur hattının adını taşıyan iskele, inerken yalnızca kendi semtiyle anılır: "Beşiktaş-Kadıköy İskelesi" → "Beşiktaş İskelesi". */
+export const pierName = (name: string) => name.replace(/^([^-]+)-.+ (İskelesi)$/, "$1 $2");
+/** Yön olarak yazılırken iskele sözü de düşer. */
+export const bound = (headsign: string) => pierName(headsign).replace(/ (İskelesi|Son ?durak)$/i, "");
+
 export const upper = (text: string) => text.toLocaleUpperCase("tr");
 
 /** Tarife gece yarısını 24:30 gibi yazar; "şu an"dan sonraki geçişe kalan süreyi verir. */

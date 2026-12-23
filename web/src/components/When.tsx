@@ -3,14 +3,15 @@ import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { loadTimes } from "../api";
 import { clock, DAY_SECONDS } from "../clock";
 import { bestSlot, lastCall, type LastCall, slotsOf } from "../engine/when";
-import { hhmm, minutes } from "../format";
+import { atTime, hhmm, minutes } from "../format";
 import { t, tx } from "../i18n";
 import { crowdAt, CROWDED, useLive } from "../live";
 import { modes, useModes } from "../modes";
 import { settings } from "../settings";
 import type { Journey, LatLon, Plan, Service } from "../types";
 
-const TALL = 58;
+/** Bütün çubukların ortak boyu ve üstüne eklenen en çok fark. */
+const [BASE, EXTRA] = [16, 46];
 
 export function When({ plan, from, to, now, current, onPick }: { plan: Plan; from: LatLon; to: LatLon; now: number; current: Journey | undefined; onPick: (j: Journey) => void }) {
   const live = useLive();
@@ -26,7 +27,10 @@ export function When({ plan, from, to, now, current, onPick }: { plan: Plan; fro
   if (slots.length < 4) return back ? <Return call={back} /> : null;
   const best = bestSlot(slots, CROWDED);
   const took = slots.map((s) => minutes(s.home - s.out));
-  const top = Math.max(...took);
+  const least = Math.min(...took);
+  // Fark on dakikadan azsa abartılmaz.
+  const range = Math.max(10, Math.max(...took) - least);
+  const chosen = slots.find((s) => s.journey === current);
   const span = 18;
   const first = Math.floor(now / 600) * 600;
   const packed = slots.some((s) => (s.crowd ?? 0) >= CROWDED);
@@ -34,7 +38,7 @@ export function When({ plan, from, to, now, current, onPick }: { plan: Plan; fro
     <section className="when">
       <header>
         <h3>{t("Kaçta çıksam?")}</h3>
-        <p>{tx("En iyisi {time}, {n} dk", { time: <b>{hhmm(slots[best].out)}</b>, n: String(took[best]) })}</p>
+        <p>{tx(took[best] > least ? "En rahatı {time}, {n} dk" : "En kısası {time}, {n} dk", { time: <b>{hhmm(slots[best].out)}</b>, n: String(took[best]) })}</p>
       </header>
       <div className="when-bars" style={{ "--n": span } as CSSProperties}>
         {slots.map((s, i) => (
@@ -49,7 +53,7 @@ export function When({ plan, from, to, now, current, onPick }: { plan: Plan; fro
             onClick={() => onPick(s.journey)}
           >
             {(i === best || current === s.journey) && <span>{took[i]}</span>}
-            <i style={{ height: Math.max(8, (took[i] / top) * TALL) }} />
+            <i style={{ height: BASE + ((took[i] - least) / range) * EXTRA }} />
           </button>
         ))}
         {[0, 6, 12].map((k) => (
@@ -59,9 +63,14 @@ export function When({ plan, from, to, now, current, onPick }: { plan: Plan; fro
         ))}
       </div>
       <p className="when-key">
-        {t("Çubuk: kapıdan kapıya dakika, tarifeye göre")}
+        {t("Yüksek çubuk daha uzun sürer")}
         {packed && <em>{t("kalabalık saat")}</em>}
       </p>
+      {chosen && (
+        <p className="when-chosen" role="status">
+          {tx("{out} çık, {home} var, {n} dk", { out: <b>{atTime(chosen.out)}</b>, home: <b>{atTime(chosen.home)}</b>, n: String(minutes(chosen.home - chosen.out)) })} <small>{t("tarifeye göre")}</small>
+        </p>
+      )}
       {back && <Return call={back} />}
     </section>
   );
@@ -69,8 +78,8 @@ export function When({ plan, from, to, now, current, onPick }: { plan: Plan; fro
 
 const Return = ({ call }: { call: LastCall }) => (
   <p className="when-back">
-    {tx("Dönüşte son rahat çıkış {last}", { last: <b>{hhmm(call.last)}</b> })}
-    {call.next !== null && <small>{t("sonraki {time}", { time: hhmm(call.next) })}</small>}
+    {tx("Dönüşte en geç {last} çık", { last: <b>{atTime(call.last)}</b> })}
+    {call.next !== null && <small>{t("sonraki rahat yol {time}", { time: atTime(call.next) })}</small>}
   </p>
 );
 

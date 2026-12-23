@@ -5,11 +5,11 @@ import { placeIdOf } from "../alive/places";
 import { sightOf, spotOf, stroll } from "../alive/sights";
 import { loadTimes } from "../api";
 import { clock, DAY_SECONDS } from "../clock";
-import { Miniature } from "../components/Explore";
+import { hours, Miniature } from "../components/Explore";
 import { Badge, Icon, Segmented } from "../components/ui";
 import { type Hop, timetable, type Visit } from "../engine/tour";
 import { doorTimes } from "../engine/when";
-import { hhmm, minutes } from "../format";
+import { atTime, hhmm, minutes } from "../format";
 import { locale, t, useLang } from "../i18n";
 import { modes } from "../modes";
 import { go, href } from "../route";
@@ -96,7 +96,12 @@ export function Day({ ids }: { ids: string[] }) {
           <span>
             {late.length === plan.visits.length
               ? t("Bu saatte başlayınca güne sığmıyor. Yarını dene.")
-              : t("Güne sığmıyor: {n} yer {time} sonrasına kalıyor. {place} çıkarılırsa rahatlar.", { n: late.length, time: hhmm(EVENING), place: t(late[late.length - 1].place.name) })}
+              : t("Güne sığmıyor: {list} bitiyor.", { list: late.map((v) => `${t(v.place.name)} ${atTime(v.out)}`).join(", ") })}
+            {late.length < plan.visits.length && (
+              <button type="button" onClick={() => drop(late[late.length - 1].place.id)}>
+                {t("Çıkar: {place}", { place: t(late[late.length - 1].place.name) })}
+              </button>
+            )}
           </span>
         </p>
       )}
@@ -117,7 +122,7 @@ export function Day({ ids }: { ids: string[] }) {
                   <a href={href({ view: "place", id: placeIdOf(spotOf(v.place.id)) })}>
                     <b>{t(v.place.name)}</b>
                     <small>
-                      {t("{n} dk", { n: v.place.minutes })}
+                      {hours(v.place.minutes)}
                       {shut(v.place.id) && <em>{t("{day} kapalı", { day: dayName })}</em>}
                     </small>
                   </a>
@@ -125,10 +130,15 @@ export function Day({ ids }: { ids: string[] }) {
                     <Icon name="close" />
                   </button>
                 </div>
+                {v.meal > 0 && (
+                  <p className="day-hop">
+                    <span>{t("{time} yemek molası, {n} dk", { time: hhmm(v.out), n: v.meal / 60 })}</span>
+                  </p>
+                )}
                 {next && hop && (
                   <a className="day-hop" href={href({ view: "plan", from: v.place, to: next.place })}>
                     {hop.lines ? hop.lines.map((id, k) => <Badge key={k} id={id} />) : <span>{t("yürü")}</span>}
-                    <span>{t("{n} dk", { n: minutes(hop.arrive - v.out) })}</span>
+                    <span>{t("{n} dk", { n: minutes(hop.arrive - v.out - v.meal) })}</span>
                   </a>
                 )}
               </li>

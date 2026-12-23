@@ -48,7 +48,7 @@ export function Miniature({ id, eager }: { id: string; eager?: boolean }) {
   );
 }
 
-const hours = (minutes: number) =>
+export const hours = (minutes: number) =>
   minutes < 60 ? t("{n} dk", { n: minutes }) : t("{n} saat", { n: String(Math.round(minutes / 30) / 2).replace(".", t(",")) });
 
 const Stamp = () => (
@@ -133,7 +133,6 @@ export function ExplorePanel() {
         <Passport />
       </SkyHead>
       <section>
-        <h2>{t("Hazır rotalar")}</h2>
         <button
           type="button"
           className="own-tour"
@@ -149,6 +148,7 @@ export function ExplorePanel() {
             <small>{t("Yerleri seç; sıraya dizelim, yolunu bağlayalım, güne sığıyor mu söyleyelim")}</small>
           </span>
         </button>
+        <h2>{t("Hazır rotalar")}</h2>
         <div className="shelf">
           {TRAILS.map((trail) => (
             <TrailCard key={trail.id} trail={trail} />
@@ -172,7 +172,7 @@ export function ExplorePanel() {
               <button key={s.id} type="button" className="sight" data-kind={s.kind} data-pick aria-pressed={chosen.includes(s.id)} disabled={!chosen.includes(s.id) && chosen.length >= MOST} onClick={() => picks.toggle(s.id)}>
                 <span className="sight-view">
                   <Miniature id={s.id} />
-                  <i className="pick">{chosen.includes(s.id) ? chosen.indexOf(s.id) + 1 : "+"}</i>
+                  <i className="pick">{chosen.includes(s.id) ? "✓" : "+"}</i>
                 </span>
                 <b>{t(spotOf(s.id).name)}</b>
                 <small>{`${t(spotOf(s.id).district)}, ${hours(s.minutes)}`}</small>

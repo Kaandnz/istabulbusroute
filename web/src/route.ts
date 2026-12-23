@@ -9,7 +9,8 @@ export type Route =
   | { view: "stop"; id: number }
   | { view: "place"; id: string }
   /** `friends`: ortada buluşulacak öteki kişiler. */
-  | { view: "reach"; at: LatLon | null; friends?: LatLon[] }
+  /** `meet`: arkadaş satırı baştan açık. */
+  | { view: "reach"; at: LatLon | null; friends?: LatLon[]; meet?: boolean }
   | { view: "board"; id: number }
   | { view: "game" }
   /** `trail` boşsa bütün yerler. */
@@ -28,7 +29,7 @@ function parse(hash: string): Route {
   if (view === "hat" && a) return { view: "line", id: a, pattern: b ? Number(b) : null };
   if (view === "durak" && Number(a)) return { view: "stop", id: Number(a) };
   if (view === "yer" && a) return { view: "place", id: a };
-  if (view === "erisim") return { view: "reach", at: point(a), friends: [b, ...more].flatMap((x) => point(x) ?? []).slice(0, 3) };
+  if (view === "erisim") return { view: "reach", at: point(a), friends: [b, ...more].flatMap((x) => point(x) ?? []).slice(0, 3), ...(b === "bulus" ? { meet: true } : {}) };
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "oyun") return { view: "game" };
   if (view === "gezi") return { view: "explore", trail: a || null };
@@ -49,7 +50,7 @@ export function href(route: Route): string {
     case "place":
       return `#/yer/${encodeURIComponent(route.id)}`;
     case "reach":
-      return `#/erisim/${[route.at, ...(route.friends ?? [])].map(text).join("/")}`;
+      return `#/erisim/${[route.at, ...(route.friends ?? [])].map(text).join("/")}${route.meet && !route.friends?.length ? "/bulus" : ""}`;
     case "board":
       return `#/ekran/${route.id}`;
     case "game":

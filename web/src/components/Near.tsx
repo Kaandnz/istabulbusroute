@@ -4,7 +4,7 @@ import { loadNearby, loadTimes } from "../api";
 import { clock } from "../clock";
 import type { Nearby } from "../engine/nearby";
 import { doorTimes } from "../engine/when";
-import { distance, minutes, useClock } from "../format";
+import { bound, distance, hhmm, minutes, useClock } from "../format";
 import { t } from "../i18n";
 import { me, useMe } from "../me";
 import { modes, useModes } from "../modes";
@@ -72,27 +72,29 @@ export function NearLines() {
   if (!shown.length) return null;
   return (
     <section className="near">
-      <h2>{t("Yakınında, yetişirsin")}</h2>
+      <h2>
+        {t("Yakınında, yetişirsin")}
+        <small>{t("tarifeye göre")}</small>
+      </h2>
       <ul className="rows">
         {shown.map((n) => (
           <li key={`${n.line}${n.headsign}`}>
             <a className="row" href={href({ view: "stop", id: n.stop.id })}>
               <Badge id={n.line} />
               <span className="row-main">
-                {n.headsign}
+                {t("{place} yönü", { place: bound(n.headsign) })}
                 <small>
                   {n.stop.name}, {distance(n.walk)}
                 </small>
               </span>
               <span className="row-side near-when">
                 <b>{t("{n} dk", { n: Math.max(1, Math.round((n.times[0] - now) / 60)) })}</b>
-                {n.times[1] && <small>{t("sonra {n}", { n: Math.round((n.times[1] - now) / 60) })}</small>}
+                <small>{n.times.map(hhmm).join(", ")}</small>
               </span>
             </a>
           </li>
         ))}
       </ul>
-      <p className="hint">{t("Saatler tarifeden, canlı değil.")}</p>
     </section>
   );
 }

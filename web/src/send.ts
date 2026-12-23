@@ -1,6 +1,6 @@
 /** Yolculuğu paylaşma ve takvime ekleme. Bağlantıda ev adresi değil, binilen durak yazar. */
 import { clock, DAY_SECONDS } from "./clock";
-import { atTime, hhmm } from "./format";
+import { atTime, hhmm, pierName } from "./format";
 import { getLang, t } from "./i18n";
 import { labelOf, lineOf } from "./lines";
 import { journeyKey } from "./guide/trip";
@@ -39,7 +39,7 @@ const clean = (text: string) => text.replace(/[\\;,]/g, "\\$&").replace(/\n/g, "
 
 /** Çıkıştan on dakika önce çalan takvim kaydı. */
 export function calendarFile(option: PlanOption, journey: Journey, out: number, home: number, target: string, link: string, day = midnight()): string {
-  const steps = option.legs.map((l, i) => `${hhmm(journey.times[i * 2])} ${labelOf(lineOf(l.line))}: ${l.board.name} → ${l.alight.name}`).join("\n");
+  const steps = option.legs.map((l, i) => `${hhmm(journey.times[i * 2])} ${labelOf(lineOf(l.line))}: ${l.board.name} → ${pierName(l.alight.name)}`).join("\n");
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//istanbul3dmap//TR", "BEGIN:VEVENT",
     `UID:${Math.round(day / 1000)}-${journey.times[0]}@istanbul3dmap`,

@@ -120,6 +120,8 @@ export class Stage implements CustomLayerInterface {
   private models: Model[] = [];
   private spans: { info: Landmark; node: Group; levels: (Group | null)[]; x: number; y: number }[] = [];
   private fishermen: Mesh | null = null;
+  /** Yoldayken sokak kedileri saklanır: haritadaki tek kedi yolcunun kendisidir. */
+  alone = false;
   private cats: { cat: StreetCat; mesh: Mesh; x: number; y: number; z: number; hop: number }[] = [];
   private traffic = new Traffic();
   readonly traveller = new Traveller();
@@ -867,7 +869,7 @@ export class Stage implements CustomLayerInterface {
     const grow = smooth(13.7, 14.3, f.zoom);
     const size = Math.max(1.4, steps([[14, 21], [16, 30], [18, 46]], f.zoom) * f.mpp * 0.75) * grow;
     for (const c of this.cats) {
-      c.mesh.visible = grow > 0;
+      c.mesh.visible = grow > 0 && !this.alone;
       if (!c.mesh.visible) continue;
       c.hop = Math.max(0, c.hop - dt * 0.9);
       if (c.hop > 0) fps = 60;

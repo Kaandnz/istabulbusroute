@@ -898,11 +898,12 @@ export class MapController {
 
   private guided: { angle: number; free: number } | null = null;
   /** Yoldayım: kedi kullanıcının yerinde durur, harita onu arkasından izler. Elle kaydırılınca bir süre bırakır. */
-  follow(at: LatLon | null, heading: number | null = null) {
+  follow(at: LatLon | null, heading: number | null = null, ahead: LatLon | null = null) {
     const traveller = this.stage?.traveller;
     if (!at) {
       if (!this.guided) return;
       this.guided = null;
+      if (this.stage) this.stage.alone = false;
       traveller?.end();
       if (!this.destroyed) this.fitScene(1200, true);
       return;
@@ -911,17 +912,28 @@ export class MapController {
     this.guided ??= { angle: this.map.getBearing(), free: 0 };
     if (heading !== null) this.guided.angle = heading;
     if (first) traveller?.begin("#d3202e");
+    if (this.stage) this.stage.alone = true;
     const before = traveller?.walk;
     const moving = !!before && Math.hypot((before.lon - at.lon) * 84010, (before.lat - at.lat) * 111050) > 0.6;
     if (traveller) traveller.walk = { lon: at.lon, lat: at.lat, angle: ((90 - this.guided.angle) * Math.PI) / 180, moving };
     this.dirty = true;
     if (performance.now() < this.guided.free) return;
     const h = this.container.clientHeight;
+    // Yolcu altta, varacağı yer üstte: ikisi arası görünen haritanın yarısı kadar yer tutar.
+    const far = ahead ? Math.hypot((ahead.lon - at.lon) * 84_010, (ahead.lat - at.lat) * 111_050) : 0;
+    const zoom = Math.min(16.6, Math.max(13, Math.log2((40_075_017 * Math.cos((at.lat * Math.PI) / 180) * h * 0.26) / (512 * Math.max(far, 60)))));
+    const k = ahead ? 0.42 : 0;
     this.map.easeTo({
-      center: [at.lon, at.lat], zoom: 16.4, pitch: this.canTilt ? 58 : 0, bearing: this.canTilt ? this.guided.angle : 0,
+      center: [at.lon + ((ahead?.lon ?? at.lon) - at.lon) * k, at.lat + ((ahead?.lat ?? at.lat) - at.lat) * k], zoom, pitch: this.canTilt ? 58 - Math.max(0, 16 - zoom) * 6 : 0, bearing: this.canTilt ? this.guided.angle : 0,
       padding: layout() === "wide" ? { left: 440, right: 0, top: 0, bottom: 0 } : { left: 0, right: 0, top: h * 0.12, bottom: h * 0.4 },
       duration: reducedMotion() ? 0 : first ? 1600 : 1000, ...(first ? {} : { easing: (x: number) => x }), essential: true,
     }); // prettier-ignore
+  }
+
+  /** Yolda uğranacak yeri yakından gösterir. */
+  lookAt(at: LatLon) {
+    this.touched = true;
+    this.map.easeTo({ center: [at.lon, at.lat], zoom: 16, duration: reducedMotion() ? 0 : 1400, essential: true });
   }
 
   private arrived = false;
@@ -1354,11 +1366,12 @@ export class MapController {
         ],
         "text-font": ["Noto Sans Bold"],
         "text-size": 14,
-        "text-anchor": ["get", "side"],
-        "text-offset": [
-          "match", ["get", "side"], "right", ["literal", [-1, 0]], ["literal", [1, 0]],
+        // İki yazı üst üste gelirse biri öbür yana, üste ya da alta geçer.
+        "text-variable-anchor-offset": [
+          "match", ["get", "side"],
+          "right", ["literal", ["right", [-1, 0], "left", [1, 0], "bottom", [0, -1], "top", [0, 1]]],
+          ["literal", ["left", [1, 0], "right", [-1, 0], "bottom", [0, -1], "top", [0, 1]]],
         ],
-        "text-allow-overlap": true,
       },
       paint: { "text-halo-width": 2 },
     } as never);
@@ -1601,17 +1614,19 @@ export class MapController {
         const alights = legs.map((leg, i) => onLine(leg.alight, leg.shape, leg.frac[1], paints[i]));
         const first = boards[0];
         const final = alights[last];
-        const firstSide = awayFrom(first, scene.from, sideAwayFrom(rides[0], false));
-        const finalSide = awayFrom(final, scene.to, sideAwayFrom(rides[last], true));
+        // Dar ekranda yazı haritanın ortasına doğru uzar, kenarda kesilmez.
+        const inward = (stop: LatLon) => (stop.lon < (first.lon + final.lon) / 2 ? "left" : "right");
+        const narrow = layout() === "sheet" && Math.abs(first.lon - final.lon) > 0.01;
+        const firstSide = narrow ? inward(first) : awayFrom(first, scene.from, sideAwayFrom(rides[0], false));
+        const finalSide = narrow ? inward(final) : awayFrom(final, scene.to, sideAwayFrom(rides[last], true));
         stops.push(stopFeature(first, paints[0], { end: true, tag: translate("Bin"), side: firstSide }));
         stops.push(stopFeature(final, paints[last], { end: true, tag: translate("İn"), side: finalSide }));
         const walk = (a: LatLon, b: LatLon, i: number) =>
           lines.push(lineFeature([[a.lon, a.lat], ...(chosen.walks[i].path ?? []), [b.lon, b.lat]], "walk", paints[0]));
         for (let i = 0; i < last; i++) {
           const [off, on] = [alights[i], boards[i + 1]];
-          stops.push(
-            stopFeature(off, paints[i], { end: true, tag: translate("Aktarma"), side: sideAwayFrom(rides[i], true) }),
-          );
+          const side = narrow ? inward(off) : sideAwayFrom(rides[i], true);
+          stops.push(stopFeature(off, paints[i], { end: true, tag: translate("Aktarma"), side }));
           if (off.id !== on.id) {
             stops.push(stopFeature(on, paints[i + 1], { end: false }));
             walk(off, on, i + 1);

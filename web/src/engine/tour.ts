@@ -53,6 +53,8 @@ export interface Visit<T> {
   /** Varış ve ayrılış, günün saniyesi. */
   in: number;
   out: number;
+  /** Buradan sonra yemek molası verilir, saniye. */
+  meal: number;
 }
 export interface Hop {
   /** Yürünecekse null. */
@@ -60,6 +62,9 @@ export interface Hop {
   leave: number;
   arrive: number;
 }
+
+/** Yemek molası: öğleden sonra dörde kadar biten ilk ziyaretin ardından. */
+const [NOON, LATE, MEAL] = [12 * 3600, 16 * 3600, 45 * 60];
 
 /** Günü yerleştirir: her yerde kalınacak süre, aradaki yol sorulup bulunur. Yol bulunamazsa orada durur. */
 export async function timetable<T extends LatLon & { minutes: number }>(places: T[], start: number, hop: (from: T, to: T, at: number) => Promise<Hop | null>): Promise<{ visits: Visit<T>[]; hops: Hop[]; complete: boolean }> {
@@ -73,8 +78,10 @@ export async function timetable<T extends LatLon & { minutes: number }>(places: 
       hops.push(way);
       now = way.arrive;
     }
-    visits.push({ place, in: now, out: now + place.minutes * 60 });
-    now += place.minutes * 60;
+    const out = now + place.minutes * 60;
+    const meal = i < places.length - 1 && start < NOON && out >= NOON && out < LATE && !visits.some((v) => v.meal) ? MEAL : 0;
+    visits.push({ place, in: now, out, meal });
+    now = out + meal;
   }
   return { visits, hops, complete: true };
 }

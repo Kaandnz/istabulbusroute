@@ -69,6 +69,14 @@
   font-size: 14px;
   color: var(--soft);
 }
+.guide-sub em[data-guess] {
+  width: fit-content;
+  margin-top: 8px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: var(--alert);
+  color: var(--alert-ink);
+}
 /* İnme vakti: bütün kutu renk değiştirir, telefona bakmadan da fark edilir. */
 .guide[data-soon] {
   background: #ffbf2e;

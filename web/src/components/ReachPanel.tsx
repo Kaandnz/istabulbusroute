@@ -3,7 +3,7 @@ import { type Index, searchVenues } from "../api";
 import { clock } from "../clock";
 import { type Meeting, meetings } from "../engine/meet";
 import { hhmm, minutes, placeTitle, type SearchNames, serviceName, useClock } from "../format";
-import { getLang, lower, t, useLang } from "../i18n";
+import { lower, t, useLang } from "../i18n";
 import { BAND_COLORS, BANDS, type ReachField, secondsAt } from "../map/reach";
 import { go, href } from "../route";
 import { share } from "../share";
@@ -20,6 +20,8 @@ export function ReachPanel(props: {
   names: SearchNames;
   at: LatLon | null;
   friends: LatLon[];
+  /** Arkadaş satırı baştan açık gelir. */
+  meet: boolean;
   /** Kişi sırasıyla alanlar ve hepsinin kesişimi. */
   fields: ReachField[] | null;
   field: ReachField | null;
@@ -36,18 +38,18 @@ export function ReachPanel(props: {
   const { service } = useClock();
   const now = clock.now();
   /** Yeri daha seçilmemiş yeni arkadaş satırı. */
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(props.meet);
   const together = friends.length > 0;
 
   const found = useMemo(() => {
     if (!field || together) return null;
     const places = index.places.map((p) => ({ p, s: secondsAt(field, p) })).filter((x) => x.s <= 3600);
     return {
-      counts: BANDS.map((b) => places.filter((x) => x.p.kind !== "ilçe" && x.s <= b * 60).length),
-      districts: places.filter((x) => x.p.kind === "ilçe").sort((a, b) => a.s - b.s),
+      // İçinde durulan ilçe "varılan yer" değildir.
+      districts: places.filter((x) => x.p.kind === "ilçe" && x.s > 5 * 60).sort((a, b) => a.s - b.s),
     };
   }, [field, index, together]);
-  const middle = useMemo(() => (together && fields && fields.length === friends.length + 1 ? meetings(index.places, (p) => fields.map((f) => secondsAt(f, p))) : null), [fields, index, together, friends.length]);
+  const middle = useMemo(() => (together && fields && fields.length === friends.length + 1 ? meetings(between(index.places, [at!, ...friends]), (p) => fields.map((f) => secondsAt(f, p)), 5, 3600, spread([at!, ...friends])) : null), [fields, index, together, friends.length]);
 
   useEffect(() => props.onMeet((middle ?? []).map((m) => ({ name: m.place.name, lat: m.place.lat, lon: m.place.lon }))), [middle]);
 
@@ -118,7 +120,6 @@ export function ReachPanel(props: {
               <li key={b}>
                 <i style={{ "--day": BAND_COLORS.day[i], "--night": BAND_COLORS.night[i] } as React.CSSProperties} className="themed" />
                 <span>{t("{n} dakika içinde", { n: b })}</span>
-                <b>{t("{n} mahalle", { n: found.counts[i].toLocaleString(getLang()) })}</b>
               </li>
             ))}
           </ul>
@@ -144,6 +145,15 @@ export function ReachPanel(props: {
   );
 }
 
+/** Kişiler uzaksa harita da uzaktan bakar; numaralar üst üste binmesin diye yerler de seyrekleşir. */
+const spread = (people: LatLon[]) => Math.max(1500, 0.16 * Math.max(...people.flatMap((a) => people.map((b) => Math.hypot((a.lat - b.lat) * 110_996, (a.lon - b.lon) * 83_950)))));
+
+/** Birinin oturduğu yer "orta" sayılmaz; herkes birbirine yakınsa sayılır. */
+const between = (places: Place[], people: LatLon[]) => {
+  const near = spread(people) * 0.7;
+  return near < 1200 ? places : places.filter((p) => people.every((a) => Math.hypot((a.lat - p.lat) * 110_996, (a.lon - p.lon) * 83_950) > near));
+};
+
 /** Herkese en adil beş yer; altlarında yakındaki kafeler. */
 function Middle({ found, people, index, now }: { found: Meeting[] | null; people: LatLon[]; index: Index; now: number }) {
   const [sent, setSent] = useState(false);
@@ -152,16 +162,18 @@ function Middle({ found, people, index, now }: { found: Meeting[] | null; people
   const best = found[0];
   return (
     <div className="scroll">
-      <h2>{t("{time} çıkışla herkese en adil yerler", { time: hhmm(now) })}</h2>
+      <h2>
+        {t("{time} çıkışla herkese en adil yerler", { time: hhmm(now) })}
+        <small>{t("tarifeye göre")}</small>
+      </h2>
       <ol className="meet">
         {found.map((m, i) => (
-          <MeetRow key={m.place.id} meeting={m} first={i === 0} from={people[0]} />
+          <MeetRow key={m.place.id} meeting={m} rank={i + 1} from={people[0]} />
         ))}
       </ol>
-      <p className="hint">{t("Süreler tarifeye göre, kapıdan kapıya.")}</p>
       <button
         type="button"
-        className="primary wide"
+        className="primary wide stuck"
         onClick={async () => {
           const text = t("{place} ortamız: {times}", { place: placeTitle(best.place), times: best.times.map((s, i) => `${describe(people[i], index)} ${minutes(s)} ${t("dk")}`).join(", ") });
           setSent((await share(text, location.href)) === "copied");
@@ -174,7 +186,7 @@ function Middle({ found, people, index, now }: { found: Meeting[] | null; people
   );
 }
 
-function MeetRow({ meeting: { place, times }, first, from }: { meeting: Meeting; first: boolean; from: LatLon }) {
+function MeetRow({ meeting: { place, times }, rank, from }: { meeting: Meeting; rank: number; from: LatLon }) {
   const [cafes, setCafes] = useState<Place[]>([]);
   useEffect(() => {
     const abort = new AbortController();
@@ -182,13 +194,16 @@ function MeetRow({ meeting: { place, times }, first, from }: { meeting: Meeting;
     return () => abort.abort();
   }, [place.id]);
   return (
-    <li data-first={first || undefined}>
+    <li data-first={rank === 1 || undefined}>
       <a href={href({ view: "plan", from, to: { lat: place.lat, lon: place.lon } })}>
-        <b>{placeTitle(place)}</b>
+        <b>
+          <i>{rank}</i>
+          {placeTitle(place)}
+        </b>
         <span className="meet-times">
           {times.map((s, i) => (
             <span key={i}>
-              <i>{LETTERS[i]}</i> {t("{n} dk", { n: minutes(s) })}
+              {i === 0 ? t("Sen") : times.length === 2 ? t("Arkadaşın") : LETTERS[i]} <b>{t("{n} dk", { n: minutes(s) })}</b>
             </span>
           ))}
         </span>

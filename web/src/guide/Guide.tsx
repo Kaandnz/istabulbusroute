@@ -7,9 +7,9 @@ import { useBack } from "../back";
 import { clock, DAY_SECONDS } from "../clock";
 import { Badge, Icon } from "../components/ui";
 import { type Fix, Guide as Tracker, type GuideEvent, type Part, partsOf, type RidePart } from "../engine/guide";
-import { atTime, distance, hhmm } from "../format";
+import { atTime, bound, distance, hhmm, pierName } from "../format";
 import { getLang, t, useLang } from "../i18n";
-import { labelOf, lineOf } from "../lines";
+import { groupOfLine, labelOf, lineOf } from "../lines";
 import type { MapController } from "../map/MapController";
 import type { Prefer } from "../settings";
 import type { Group, Journey, LatLon, PlanOption, Service } from "../types";
@@ -134,7 +134,7 @@ export function Guide({ going, ask, map, onClose }: { going: Going; ask: Ask; ma
       const name = (part as RidePart).alight?.name ?? "";
       alarm(event === "off");
       navigator.vibrate?.(event === "off" ? [350, 120, 350, 120, 350] : [220, 110, 220]);
-      if (alive.get().sound) setTimeout(() => say(event === "off" ? t("Şimdi in: {name}", { name }) : t("Sıradaki durakta in: {name}", { name })), 900);
+      if (alive.get().sound) setTimeout(() => say(event === "off" ? t("Şimdi in: {name}", { name }) : `${NEXT_OFF[kindOf(part as RidePart)]()}: ${name}`), 900);
       setNote("");
     } else if (event === "missed") void again("missed", tracker.parts[view.part + 1]);
     else if (event === "astray") void again("astray", part);
@@ -155,7 +155,7 @@ export function Guide({ going, ask, map, onClose }: { going: Going; ask: Ask; ma
       if (last) last.fresh = false;
       for (const event of events) react(event, tracker);
       const at = tracker.where();
-      if (at) map?.follow(at, last?.heading ?? tracker.heading());
+      if (at) map?.follow(at, last?.heading ?? tracker.heading(), tracker.ahead());
       redraw((n) => n + 1);
     };
     step();
@@ -168,13 +168,14 @@ export function Guide({ going, ask, map, onClose }: { going: Going; ask: Ask; ma
   const part = view && tracker!.parts[view.part];
   const ride = view && (part?.kind === "ride" ? part : (tracker!.parts[view.part + 1] as RidePart | undefined));
   const end = door(trip.option, trip.journey)[1];
-  const text = useMemo(() => (view && part ? words(view, part, ride, trip.target) : null), [view?.now, view?.left, view?.part, trip]);
+  const now = nowFor(trip.journey.times[0]);
+  const text = useMemo(() => (view && part ? words(view, part, ride, trip.target, now) : null), [view?.now, view?.left, view?.part, trip, Math.floor(now / 30)]);
 
   return (
     <section className="guide" data-now={view?.now} data-soon={(view?.now === "ride" && view.left <= 1) || undefined} aria-label={t("Yoldayım")}>
       {!told && (
         <p className="guide-once">
-          {t("Ekran açık kaldıkça takip eder; telefonu kilitlersen durur. Konumun telefondan çıkmaz.")}
+          {t("Ekranı açık tutarım; kilitlersen takip durur. Konumun telefondan çıkmaz. Haritadaki araçlar tarifeye göre, canlı değil.")}
           <button
             type="button"
             onClick={() => {
@@ -204,7 +205,7 @@ export function Guide({ going, ask, map, onClose }: { going: Going; ask: Ask; ma
             <h1 key={text.big.replace(/[\d.,]+/g, "#")}>{text.big}</h1>
             <p className="guide-sub">
               {text.sub}
-              {view.guessed && view.now === "ride" && <em>{t("Konum yok, tarifeye göre")}</em>}
+              {view.guessed && view.now === "ride" && <em data-guess>{t("Konumunu alamıyorum, tarifeye göre tahmin")}</em>}
               {trouble === "weak" && !view.guessed && <em>{t("Konum zayıf")}</em>}
             </p>
           </div>
@@ -240,17 +241,35 @@ function say(text: string) {
   speechSynthesis.speak(speech);
 }
 
+const kindOf = (ride: RidePart) => {
+  const group = groupOfLine(ride.line);
+  return group === "rail" || group === "ferry" ? group : "road";
+};
+const LEFT = {
+  road: (n: number) => t("{n} durak sonra in", { n }),
+  rail: (n: number) => t("{n} istasyon sonra in", { n }),
+  ferry: (n: number) => t("{n} iskele sonra in", { n }),
+};
+const NEXT_OFF = {
+  road: () => t("Sıradaki durakta in"),
+  rail: () => t("Sıradaki istasyonda in"),
+  ferry: () => t("Sıradaki iskelede in"),
+};
+
 /** Ekrandaki üç satır. */
-function words(view: ReturnType<Tracker["view"]>, part: Part, ride: RidePart | undefined, target: string): { small: string; big: string; sub: string } {
+function words(view: ReturnType<Tracker["view"]>, part: Part, ride: RidePart | undefined, target: string, now: number): { small: string; big: string; sub: string } {
   if (view.now === "arrived") return { small: t("Yolculuk bitti"), big: t("Vardın!"), sub: target };
   if (part.kind === "ride") {
-    const name = part.alight.name;
-    if (view.left > 1) return { small: t("{place} yönüne", { place: part.headsign }), big: t("{n} durak sonra in", { n: view.left }), sub: name };
-    return { small: name, big: view.left === 1 ? t("Sıradaki durakta in") : t("Şimdi in"), sub: t("Tarifeye göre {time}", { time: hhmm(part.off) }) };
+    const name = pierName(part.alight.name);
+    if (view.left > 1) return { small: t("{place} yönüne", { place: bound(part.headsign) }), big: LEFT[kindOf(part)](view.left), sub: name };
+    return { small: name, big: view.left === 1 ? NEXT_OFF[kindOf(part)]() : t("Şimdi in"), sub: t("Tarifeye göre {time}", { time: hhmm(part.off) }) };
   }
   if (!part.stop) return { small: t("Az kaldı"), big: t("{distance} yürü", { distance: distance(view.left) }), sub: target };
   const sub = t("{line} tarifeye göre {time}", { line: labelOf(lineOf(ride!.line)), time: hhmm(ride!.on) });
-  if (view.now === "wait") return { small: part.stop.name, big: t("Burada bekle"), sub };
+  if (view.now === "wait") {
+    const left = Math.round((ride!.on - now) / 60);
+    return { small: part.stop.name, big: t("Burada bekle"), sub: left > 0 ? `${sub}, ${t("{n} dk sonra", { n: left })}` : sub };
+  }
   return { small: part.stop.name, big: t("{distance} yürü", { distance: distance(view.left) }), sub };
 }
 

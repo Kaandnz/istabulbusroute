@@ -490,6 +490,9 @@
   font-weight: 600;
   color: var(--ink);
 }
+.reach-head .field:has(> .field-tap) .clear {
+  right: 4px;
+}
 .field:has(> .field-tap) .clear {
   top: 4px;
   right: 46px;

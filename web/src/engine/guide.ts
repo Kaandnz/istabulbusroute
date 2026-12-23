@@ -107,6 +107,13 @@ class Track {
   locate(p: LatLon): { off: number; gone: number } {
     return along(this.points, p);
   }
+  /** Süre oranındaki nokta. */
+  at(f: number): LatLon {
+    const i = Math.max(1, this.points.findIndex((p) => p[2] >= f));
+    const [a, b] = [this.points[i - 1], this.points[i]];
+    const k = b[2] > a[2] ? Math.min(1, Math.max(0, (f - a[2]) / (b[2] - a[2]))) : 0;
+    return { lon: a[0] + (b[0] - a[0]) * k, lat: a[1] + (b[1] - a[1]) * k };
+  }
   metresAt(f: number): number {
     const i = Math.max(1, this.points.findIndex((p) => p[2] >= f));
     if (i >= this.points.length) return this.long;
@@ -267,11 +274,17 @@ export class Guide {
   where(): LatLon | null {
     const track = this.tracks[this.at];
     if (!track) return this.fix;
-    const f = track.fracAt(this.gone);
-    const i = Math.max(1, track.points.findIndex((p) => p[2] >= f));
-    const [a, b] = [track.points[i - 1], track.points[i] ?? track.points[track.points.length - 1]];
-    const k = b[2] > a[2] ? (f - a[2]) / (b[2] - a[2]) : 0;
-    return { lon: a[0] + (b[0] - a[0]) * k, lat: a[1] + (b[1] - a[1]) * k };
+    return track.at(track.fracAt(this.gone));
+  }
+
+  /** Sıradaki durak; yürürken gidilen yer. Harita ikisini birden gösterir. */
+  ahead(): LatLon | null {
+    if (this.done) return null;
+    const part = this.parts[this.at];
+    const track = this.tracks[this.at];
+    if (!track || part.kind !== "ride") return (part as WalkPart).goal;
+    const now = track.fracAt(this.gone + 60);
+    return track.at((part.stops.find((s) => s.frac > now) ?? part.stops[part.stops.length - 1]).frac);
   }
 
   /** Gidilen yön, kuzeyden saat yönünde derece. */

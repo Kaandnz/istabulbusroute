@@ -21,29 +21,31 @@ float growth(vec2 world, float seed) {
 export const BUILDING_VERTEX = `
 attribute vec4 aNormal; attribute vec2 aUv; attribute vec4 aTint;
 varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind; varying vec3 vWorld; varying float vRise;
+uniform vec3 uEye; uniform vec4 uHole;
 ${GROW}
+// Kediyi örten bina yol verir: bakışla kedi arasında kalanlar yere kadar alçalır.
+float bow(vec2 at) {
+  if (uHole.w <= 0.0) return 1.0;
+  vec2 ahead = normalize(uHole.xy - uEye.xy);
+  float before = dot(uHole.xy - at, ahead);
+  float aside = abs(dot(at - uHole.xy, vec2(-ahead.y, ahead.x)));
+  float open = smoothstep(uHole.z * 0.05, uHole.z * 0.35, before) * (1.0 - smoothstep(uHole.z * 0.55, uHole.z, aside + before * 0.12));
+  return 1.0 - open * uHole.w * 0.88;
+}
 void main() {
   vec4 world = modelMatrix * vec4(position, 1.0);
   vRise = growth(world.xy, aTint.a);
-  world.z *= vRise;
+  world.z *= vRise * bow(world.xy);
   vNormal = aNormal.xyz; vKind = floor(aNormal.w * 127.0 + 0.5); vUv = aUv; vTint = aTint; vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 
 export const BUILDING_FRAGMENT = `
 varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind; varying vec3 vWorld; varying float vRise;
-uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uFog, uEye; uniform float uNight, uLit, uSnow, uReach, uGloom, uGolden; uniform vec2 uCenter; uniform vec4 uHole;
+uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uFog, uEye; uniform float uNight, uLit, uSnow, uReach, uGloom, uGolden; uniform vec2 uCenter;
 ${NOISE}
 void main() {
   if (vRise < 0.02) discard;
-  // Kediyi örten bina aralanır: önünde kalan parçalar noktalar halinde silinir.
-  if (uHole.w > 0.0) {
-    vec2 ahead = normalize(uHole.xy - uEye.xy);
-    float before = dot(uHole.xy - vWorld.xy, ahead);
-    float aside = abs(dot(vWorld.xy - uHole.xy, vec2(-ahead.y, ahead.x)));
-    float open = smoothstep(uHole.z * 0.1, uHole.z * 0.4, before) * (1.0 - smoothstep(uHole.z * 0.55, uHole.z, aside + before * 0.12)) * smoothstep(1.5, 5.0, vWorld.z);
-    if (hash21(floor(gl_FragCoord.xy * 0.5)) < open * 0.93 * uHole.w) discard;
-  }
   vec3 n = normalize(vNormal);
   float seed = vTint.a;
   vec3 base = vTint.rgb;
@@ -334,6 +336,8 @@ void main() {
   lamp = mix(lamp, vec3(0.62, 0.84, 1.0), smoothstep(0.72, 0.8, hue));
   lamp = mix(lamp, vec3(1.0, 0.36, 0.28), smoothstep(0.24, 0.18, hue));
   vec4 night = vec4(lamp, column * shimmer * pow(ease, 1.35) * 2.7 * (0.3 + uLit) * vFacing);
+  // Uzaktan bakınca şeritler benek benek görünür; orada söner.
+  night.a *= 1.0 - smoothstep(6.0, 13.0, uMpp);
   vec4 color = mix(day, night, smoothstep(0.35, 0.85, uNight));
   gl_FragColor = vec4(color.rgb, clamp(color.a, 0.0, 1.0) * a);
 }`;

@@ -626,6 +626,7 @@ export function App() {
             names={names}
             at={route.at}
             friends={friends}
+            meet={route.meet ?? false}
             fields={field?.fields ?? null}
             field={field?.all ?? null}
             failed={reach.error !== null}
@@ -677,6 +678,10 @@ export function App() {
             onGo={setOut}
             shared={route.view === "plan" ? route.shared : undefined}
             onErrand={(option, found) => setErrand(found && { option, found })}
+            onShow={(at) => {
+              sheet.collapse();
+              map?.lookAt(at);
+            }}
             mood={mood}
             onMood={setMood}
           />

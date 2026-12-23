@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { SIGHTS, spotOf } from "../alive/sights";
 import { type Index, warm } from "../api";
-import { fold, kindName, placeKind, placeTitle, score, type SearchNames, searchPlaces } from "../format";
+import { fold, kindName, pierName, placeKind, placeTitle, score, type SearchNames, searchPlaces } from "../format";
 import { t, useLang } from "../i18n";
 import { useLayout } from "../layout";
 import { lineOf } from "../lines";
@@ -26,15 +26,22 @@ export function describe(at: LatLon | null, index: Index): string {
   if (same(at, work)) return `${t("İş")}, ${work!.name}`;
   const place = index.places.find((p) => same(p, at));
   if (place) return placeTitle(place);
-  const known = venueAt(at)?.name ?? recent.find((p) => same(p, at))?.name;
-  if (known) return known;
-  let best = Infinity;
-  let name = "";
+  const venue = venueAt(at)?.name ?? recent.find((p) => same(p, at))?.name;
+  if (venue) return venue;
+  // Çevredeki durakların çoğunun taşıdığı ad, en dipteki tek durağın adından daha tanıdıktır.
+  const names = new Map<string, { weight: number; near: number }>();
+  let closest = { name: "", d: Infinity };
   for (const s of index.stops) {
     const d = Math.hypot((s.lat - at.lat) * 111000, (s.lon - at.lon) * 84000);
-    if (d < best) [best, name] = [d, s.name];
+    if (d > 300 && d >= closest.d) continue;
+    const name = pierName(s.name).replace(/ Peron(lar)?( \d+)?$/, "");
+    if (d < closest.d) closest = { name, d };
+    if (d > 300) continue;
+    const seen = names.get(name) ?? { weight: 0, near: Infinity };
+    names.set(name, { weight: seen.weight + 1 / (60 + d), near: Math.min(seen.near, d) });
   }
-  return best < 120 ? name : t("{name} yakını", { name });
+  const [known, spot] = [...names].sort((x, y) => y[1].weight - x[1].weight)[0] ?? [closest.name, { near: closest.d }];
+  return spot.near < 200 ? known : t("{name} yakını", { name: known });
 }
 
 interface Suggestion {
