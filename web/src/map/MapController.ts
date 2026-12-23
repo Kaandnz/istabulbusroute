@@ -424,7 +424,7 @@ export class MapController {
     const first = this.padding.left + this.padding.right + this.padding.bottom === 0;
     const { top, bottom } = this.padding;
     this.padding = padding;
-    if (this.shot || this.wanted) refit = false;
+    if (this.shot || this.wanted || this.arrived) refit = false;
     if (refit && this.ready && !first && !this.touched && !this.voyage && !this.touring && (top !== padding.top || bottom !== padding.bottom) && this.framed()) this.fitScene(520, true);
     this.container.style.setProperty("--map-pad-bottom", `${padding.bottom}px`);
     this.container.style.setProperty("--map-pad-right", `${padding.right}px`);
@@ -860,6 +860,7 @@ export class MapController {
   private travel(legs: Leg[], directed: boolean, keep: (scene: Scene) => boolean, report: (step: VoyageStep) => void, done: (finished: boolean, seen: string[]) => void) {
     this.leave();
     this.stopTour();
+    this.arrived = false;
     this.map.stop();
     const run: Voyage = new Voyage(
       { map: this.map, container: this.container, net: this.net!, stage: this.stage!, calm: reducedMotion() },
@@ -872,12 +873,27 @@ export class MapController {
         if (this.destroyed) return;
         this.roadNames(true);
         if (this.scene.kind === "line") for (const layer of ["stops-label", "stops-major-label"]) this.map.setLayoutProperty(layer, "visibility", "none");
-        this.fitScene(1500, true);
+        // Varış karesi, özet kartı kapanana kadar ekranda kalır.
+        if (finished && directed) {
+          this.arrived = true;
+          // Özet kartı alttan gelir; kedi onun üstünde görünsün.
+          if (this.portrait) this.map.easeTo({ padding: { left: 0, right: 0, top: 0, bottom: this.container.clientHeight * 0.46 }, duration: reducedMotion() ? 0 : 900, essential: true });
+          if (this.light < 0.5) this.stage?.celebrate(4);
+        } else this.fitScene(1500, true);
       },
     );
     this.voyage = { run, keep };
     this.roadNames(false);
     this.hideTip();
+  }
+
+  private arrived = false;
+  /** Varış kartı kapandı: kedi kalkar, harita yolculuğun tamamına döner. */
+  settle() {
+    if (!this.arrived) return;
+    this.arrived = false;
+    this.stage?.traveller.end();
+    if (!this.voyage) this.fitScene(1500, true);
   }
 
   /** Süren yolculuk; hız, kamera ve duraklatma düğmeleri buna dokunur. */
@@ -1465,6 +1481,10 @@ export class MapController {
 
   private applyScene(animate: boolean) {
     if (this.voyage && !this.voyage.keep(this.scene)) this.leave();
+    if (this.arrived && this.keyOf(this.scene) !== this.sceneKey) {
+      this.arrived = false;
+      this.stage?.traveller.end();
+    }
     if (this.scene.kind !== "city" && this.scene.kind !== "explore") this.stopTour();
     this.placeCrowd();
     this.paintField();
@@ -1544,8 +1564,8 @@ export class MapController {
         const finalSide = awayFrom(final, scene.to, sideAwayFrom(rides[last], true));
         stops.push(stopFeature(first, paints[0], { end: true, tag: translate("Bin"), side: firstSide }));
         stops.push(stopFeature(final, paints[last], { end: true, tag: translate("İn"), side: finalSide }));
-        const walk = (a: LatLon, b: LatLon) =>
-          lines.push(lineFeature([[a.lon, a.lat], [b.lon, b.lat]], "walk", paints[0]));
+        const walk = (a: LatLon, b: LatLon, i: number) =>
+          lines.push(lineFeature([[a.lon, a.lat], ...(chosen.walks[i].path ?? []), [b.lon, b.lat]], "walk", paints[0]));
         for (let i = 0; i < last; i++) {
           const [off, on] = [alights[i], boards[i + 1]];
           stops.push(
@@ -1553,11 +1573,11 @@ export class MapController {
           );
           if (off.id !== on.id) {
             stops.push(stopFeature(on, paints[i + 1], { end: false }));
-            walk(off, on);
+            walk(off, on, i + 1);
           }
         }
-        if (scene.from) walk(scene.from, first);
-        if (scene.to) walk(final, scene.to);
+        if (scene.from) walk(scene.from, first, 0);
+        if (scene.to) walk(final, scene.to, last + 1);
       }
       if (scene.from) this.addEnd("A", scene.from);
       if (scene.to) this.addEnd("B", scene.to);

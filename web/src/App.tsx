@@ -362,6 +362,9 @@ export function App() {
     }
   };
   useBack(cinema, leave);
+  useEffect(() => {
+    if (!trip) map?.settle();
+  }, [trip]);
   useBack(trip?.stage === "arrived", () => setTrip(null));
   useEffect(() => map?.setMe(here), [map, here]);
   useEffect(() => {

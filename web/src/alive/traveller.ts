@@ -48,6 +48,9 @@ export class Traveller {
   /** Bu parçanın sonu: orada göğe uzanan bir ışık durur. */
   goal: { lon: number; lat: number } | null = null;
 
+  /** Yürünen yolun köşeleri; balıklar bunun üstüne dizilir. */
+  route: [lon: number, lat: number][] | null = null;
+
   private beam: Mesh<PlaneGeometry, ShaderMaterial>;
   private glow = 0;
   private spot = new Vector3();
@@ -76,14 +79,16 @@ export class Traveller {
         depthWrite: false,
         depthTest: false,
         side: DoubleSide,
-        uniforms: { time: { value: 0 }, tone: { value: new Vector3() } },
+        uniforms: { time: { value: 0 }, tone: { value: new Vector3() }, night: { value: 0 } },
         vertexShader: "varying vec2 vAt; void main() { vAt = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-        fragmentShader: `uniform float time; uniform vec3 tone; varying vec2 vAt;
+        fragmentShader: `uniform float time, night; uniform vec3 tone; varying vec2 vAt;
           void main() {
             float d = length(vAt), t = fract(time * 0.55), u = fract(time * 0.55 + 0.5);
             float a = smoothstep(0.07, 0.0, abs(d - t)) * (1.0 - t) * 0.8 + smoothstep(0.07, 0.0, abs(d - u)) * (1.0 - u) * 0.8;
             a += smoothstep(0.62, 0.0, d) * 0.28;
-            gl_FragColor = vec4(mix(tone, vec3(1.0), 0.18), a);
+            // Gece kedinin çevresinde fener ışığı
+            float lamp = pow(max(0.0, 1.0 - d), 1.6) * night;
+            gl_FragColor = vec4(mix(mix(tone, vec3(1.0), 0.18), vec3(1.0, 0.8, 0.5), clamp(lamp * 1.4, 0.0, 0.85)), clamp(a + lamp * 0.62, 0.0, 1.0));
           }`,
       }),
     );
@@ -196,9 +201,10 @@ export class Traveller {
     this.cat.update(f.motion ? f.time : 0.8, dt, moving || this.jump < 1 ? "walk" : "sit", moving ? 0.8 : 0, { yaw: Math.sin(f.time * 0.6) * 0.4, tilt: -0.05 }, wear);
 
     this.ring.material.uniforms.time.value = f.motion ? f.time % 600 : 0.6;
+    this.ring.material.uniforms.night.value = f.night;
     const tone = this.tone.clone().convertLinearToSRGB();
     this.ring.material.uniforms.tone.value.set(tone.r, tone.g, tone.b);
-    const reach = perch ? perch.length * 0.95 : this.size * 1.25;
+    const reach = perch ? perch.length * 0.95 : this.size * (1.25 + f.night * 0.75);
     this.ring.position.set(perch ? perch.x : target.x, perch ? perch.y : target.y, (perch ? perch.z : 0) + 0.15);
     this.ring.scale.setScalar(reach);
 
@@ -237,6 +243,24 @@ export class Traveller {
     u.tone.value.set(tone.r, tone.g, tone.b);
   }
 
+  /** Kedinin önünde kalan yol: [x, y, buraya kadar metre]. */
+  private ahead(at: Vector3, end: [number, number]): [number, number, number][] {
+    const corners = (this.route ?? []).map(([lon, lat]) => toWorld(lon, lat));
+    // En yakın köşeden sonrası henüz yürünmedi.
+    let near = 0;
+    corners.forEach((p, i) => {
+      if (Math.hypot(p[0] - at.x, p[1] - at.y) < Math.hypot(corners[near][0] - at.x, corners[near][1] - at.y)) near = i;
+    });
+    const out: [number, number, number][] = [[at.x, at.y, 0]];
+    for (const [x, y] of [...corners.slice(near + 1), end]) {
+      const last = out[out.length - 1];
+      const l = Math.hypot(x - last[0], y - last[1]);
+      if (l > 0.5) out.push([x, y, last[2] + l]);
+    }
+    if (out.length < 2) out.push([end[0], end[1], 1]);
+    return out;
+  }
+
   /** Yürürken yola dizilen balıklar: kedi yanına gelince zıplayıp kaybolur. */
   private feed(f: Frame, dt: number, at: Vector3 | null) {
     const { goal, fish } = this;
@@ -245,10 +269,16 @@ export class Traveller {
       // Kamera inerken kedi haritaya göre dev görünür; balıklar yere yaklaşınca dizilir.
       if (key !== this.course && this.size < 45) {
         this.course = key;
-        const [x, y] = toWorld(goal.lon, goal.lat);
-        const [dx, dy] = [x - at.x, y - at.y];
-        const n = Math.round(clamp(Math.hypot(dx, dy) / 28, 3, TREATS));
-        this.treats = Array.from({ length: n }, (_, i) => ({ x: at.x + (dx * (i + 0.8)) / (n + 0.4), y: at.y + (dy * (i + 0.8)) / (n + 0.4), eaten: -1 }));
+        const path = this.ahead(at, toWorld(goal.lon, goal.lat));
+        const all = path[path.length - 1][2];
+        const n = Math.round(clamp(all / 28, 3, TREATS));
+        this.treats = Array.from({ length: n }, (_, i) => {
+          const d = (all * (i + 0.8)) / (n + 0.4);
+          const k = Math.max(1, path.findIndex((p) => p[2] >= d));
+          const [a, b] = [path[k - 1], path[k]];
+          const r = (d - a[2]) / (b[2] - a[2] || 1);
+          return { x: a[0] + (b[0] - a[0]) * r, y: a[1] + (b[1] - a[1]) * r, eaten: -1 };
+        });
       }
     } else if (!at) this.course = "";
     if (at && goal && `${goal.lon},${goal.lat}` !== this.course) this.treats = [];

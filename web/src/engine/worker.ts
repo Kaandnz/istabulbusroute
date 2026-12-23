@@ -9,6 +9,7 @@ import { lineDetail, stopDetail } from "./detail.ts";
 import { readFile } from "./files.ts";
 import { parseNetwork } from "./network.ts";
 import { Planner, type Prefer } from "./planner.ts";
+import { Streets } from "./streets.ts";
 import { Venues } from "./venues.ts";
 import { buffersOf, drawNetwork } from "../map/drawing.ts";
 
@@ -41,7 +42,18 @@ const venues = once(async () => {
   return new Venues(file, raw.places);
 });
 
+/** Sokaklar haritanın karolarından okunur; tarayıcı aynı karoyu çoğu zaman zaten indirmiştir. */
+const streets = once(async () => {
+  const source = (await (await fetch("https://tiles.openfreemap.org/planet")).json()) as { tiles: string[] };
+  return new Streets(async (z, x, y) => {
+    const response = await fetch(source.tiles[0].replace("{z}", `${z}`).replace("{x}", `${x}`).replace("{y}", `${y}`));
+    if (!response.ok) throw new Error(`karo ${response.status}`);
+    return response.arrayBuffer();
+  });
+});
+
 const answers = {
+  streets: async (...args: Parameters<Streets["plan"]>) => (await streets()).plan(...args),
   /** Soru gelmeden hazırlan. */
   warm: async (what: "routes" | "venues") => void (await (what === "routes" ? planner() : venues())),
   /** Haritada çizilecek ağ; bir kez sorulur. */

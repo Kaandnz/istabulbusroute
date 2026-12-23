@@ -3122,7 +3122,7 @@ small {
   grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 20px;
-  background: #0a182466;
+  background: linear-gradient(transparent 24%, #0a182499);
   animation: fade-in 0.4s both;
 }
 @keyframes fade-in {
@@ -3630,7 +3630,6 @@ small {
   backdrop-filter: blur(14px);
   color: #ffe2a6;
 }
-.voyage-side button[aria-pressed="true"],
 .voyage-side button[data-camera]:not([data-camera="auto"]) {
   background: #ffd77a;
   color: #1d1300;

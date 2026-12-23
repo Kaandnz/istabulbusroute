@@ -75,7 +75,10 @@ self.addEventListener("fetch", (e) => {
   const { request } = e;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.hostname === "tiles.openfreemap.org") return e.respondWith(saved(TILES, request));
+  if (url.hostname === "tiles.openfreemap.org") {
+    // Karoların güncel adresi hep ağdan sorulur; saklanan eski adres bir gün boşa çıkar.
+    return e.respondWith(url.pathname === "/planet" ? fresh(TILES, request) : saved(TILES, request));
+  }
   if (!url.href.startsWith(ROOT)) return;
   const path = url.href.slice(ROOT.length);
   if (path.startsWith("veri/meta.json")) e.respondWith(fresh(DATA, request));

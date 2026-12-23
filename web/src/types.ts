@@ -137,8 +137,8 @@ export interface PlanStop {
 export interface PlanOption {
   /** Bir (aktarmasız) veya iki otobüs. */
   legs: PlanLeg[];
-  /** İlk durağa, aktarmada ve son duraktan sonra yürünen yollar; `legs`ten bir fazla. */
-  walks: { distance: number; seconds: number }[];
+  /** İlk durağa, aktarmada ve son duraktan sonra yürünen yollar; `legs`ten bir fazla. `path`: sokaktan giden yol. */
+  walks: { distance: number; seconds: number; path?: [lon: number, lat: number][] }[];
 }
 
 export interface Journey {

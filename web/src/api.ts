@@ -7,10 +7,11 @@ import { ask, give } from "./engine/client";
 import type { RawIndex } from "./engine/city";
 import { readFile } from "./engine/files";
 import { type Network, parseNetwork } from "./engine/network";
+import { applyStreets } from "./engine/onfoot";
 import type { Fares } from "./fare";
 import { registerLines } from "./lines";
 import type { Prefer } from "./settings";
-import type { Around, Group, LatLon, LineDetail, LineInfo, Meta, Place, Plan, Service, StopDetail, StopInfo } from "./types";
+import type { Around, Group, LatLon, LineDetail, LineInfo, Meta, Place, Plan, PlanStop, Service, StopDetail, StopInfo } from "./types";
 
 export class NotFound extends Error {}
 
@@ -96,11 +97,16 @@ export const loadReach = (at: LatLon, when: number, day: Service, groups: Readon
 export async function loadPlan(a: LatLon, b: LatLon, day: Service, groups: ReadonlySet<Group>, prefer: Prefer, stepfree: boolean, signal?: AbortSignal): Promise<Plan> {
   const raw = await ask("plan", [a, b, day, [...groups], prefer, stepfree], signal);
   // Her güzergâhın çizgisi bir kez gelir; kullanan parçalara burada dağıtılır.
-  return {
+  const plan: Plan = {
     options: raw.options.map((o) => ({ ...o, legs: o.legs.map((leg) => ({ ...leg, shape: raw.shapes[leg.pattern] })) })),
     journeys: raw.journeys,
     otherDays: raw.otherDays,
   };
+  // Yürüyüşler sokaktan ölçülür. Karolar gecikirse tahminle yetinilir; ekrandaki süre sonradan oynamaz.
+  const spot = ({ id, lat, lon }: PlanStop) => ({ id, lat, lon });
+  const ends = plan.options.map((o) => ({ legs: o.legs.map((leg) => ({ board: spot(leg.board), alight: spot(leg.alight) })) }));
+  const walks = await Promise.race([ask("streets", [a, b, ends, stepfree], signal).catch(() => null), new Promise<null>((r) => setTimeout(r, 1500, null))]);
+  return walks ? applyStreets(plan, walks) : plan;
 }
 
 export const searchVenues = (text: string, near: LatLon | null, signal?: AbortSignal): Promise<Place[]> =>

@@ -17,7 +17,7 @@ interface Span {
 }
 export type Leg = Span &
   (
-    | { kind: "walk"; from: LatLon; to: LatLon }
+    | { kind: "walk"; from: LatLon; to: LatLon; /** Sokaktan giden yolun köşeleri; yoksa düz yürünür. */ path?: [lon: number, lat: number][] }
     | { kind: "wait"; at: LatLon }
     | {
         kind: "ride";
@@ -55,13 +55,16 @@ export interface VoyageStep {
 export type Shot = "behind" | "beside" | "above";
 
 /** Bakış: yola göre dönüş, eğim ve yakınlık farkı. */
-const LOOKS: Record<Shot | "left" | "front" | "wide", { orbit: number; pitch: number; zoom: number }> = {
+const LOOKS: Record<Shot | "left" | "front" | "wide" | "depart" | "arrive", { orbit: number; pitch: number; zoom: number }> = {
   behind: { orbit: -15, pitch: 75, zoom: 0 },
   beside: { orbit: -68, pitch: 73, zoom: 0.25 },
   left: { orbit: 56, pitch: 72, zoom: 0.15 },
   above: { orbit: -22, pitch: 48, zoom: -1 },
   front: { orbit: 156, pitch: 70, zoom: 0.3 },
-  wide: { orbit: -52, pitch: 76, zoom: -1.15 },
+  wide: { orbit: -52, pitch: 77.5, zoom: -1.3 },
+  // Kalkış: araç kameraya doğru gelir, arkasında ardında bıraktığı semt. Varış: kedi, ışığı ve bütün şehir.
+  depart: { orbit: 124, pitch: 77, zoom: -0.1 },
+  arrive: { orbit: 148, pitch: 77.5, zoom: -0.75 },
 };
 /** Kendi haline bırakılınca açılar bu sırayla, her biri dokuz saniye. */
 const REEL = ["behind", "beside", "above", "left", "behind", "front"] as const;
@@ -259,6 +262,35 @@ export class Voyage {
     return { f: a + smooth(k) * (b - a), stopped: k <= 0 || k >= 1 };
   }
 
+  private courses = new Map<Leg, { points: [number, number][]; gone: number[] }>();
+  /** Yürüyüşün `k` oranındaki yeri ve biraz ilerisine bakan yönü. */
+  private onFoot(leg: Leg & { kind: "walk" }, k: number): LatLon & { angle: number } {
+    let course = this.courses.get(leg);
+    if (!course) {
+      const points = leg.path ?? [[leg.from.lon, leg.from.lat], [leg.to.lon, leg.to.lat]];
+      const gone = [0];
+      for (let i = 1; i < points.length; i++) gone.push(gone[i - 1] + Math.hypot((points[i][0] - points[i - 1][0]) * 84010, (points[i][1] - points[i - 1][1]) * 111050));
+      this.courses.set(leg, (course = { points, gone }));
+    }
+    const { points, gone } = course;
+    const all = gone[gone.length - 1];
+    const at = (d: number): [number, number] => {
+      const i = Math.max(1, gone.findIndex((g) => g >= Math.min(d, all)));
+      const [a, b] = [points[i - 1], points[i] ?? points[points.length - 1]];
+      const r = gone[i] > gone[i - 1] ? (Math.min(d, all) - gone[i - 1]) / (gone[i] - gone[i - 1]) : 1;
+      return [a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r];
+    };
+    // Son metrelerde ileri bakacak yol kalmaz; geriden alınan yön sürer.
+    const here = all * k;
+    const [[lon, lat], [x0, y0], [x1, y1]] = [at(here), at(Math.min(here, all - 9)), at(Math.min(here, all - 9) + 9)];
+    return { lon, lat, angle: Math.atan2((y1 - y0) * 111050, (x1 - x0) * 84010) };
+  }
+  private far(leg: Leg & { kind: "walk" }): number {
+    this.onFoot(leg, 0);
+    const { gone } = this.courses.get(leg)!;
+    return gone[gone.length - 1];
+  }
+
   // --- Kare --------------------------------------------------------------------------
 
   /** Her karede bir kez; yolculuk bitince false. */
@@ -309,13 +341,15 @@ export class Voyage {
       } else eta = Math.max(0, leg.t1 - t);
     } else {
       stage.setHero(null);
-      const [a, b] = leg.kind === "walk" ? [leg.from, leg.to] : [leg.at, leg.at];
-      here = { lon: a.lon + (b.lon - a.lon) * part, lat: a.lat + (b.lat - a.lat) * part };
-      const moving = leg.kind === "walk" && metres(a, b) > 4;
-      const angle = moving ? Math.atan2((b.lat - a.lat) * 111050, (b.lon - a.lon) * 84010) : ((90 - this.bearing) * Math.PI) / 180;
-      want = moving ? 90 - (angle * 180) / Math.PI : this.bearing;
-      speed = moving ? metres(a, b) / this.seconds(leg) : 0;
-      stage.traveller.walk = { ...here, angle, moving };
+      const far = leg.kind === "walk" ? this.far(leg) : 0;
+      const moving = far > 4;
+      const foot = leg.kind === "walk" && moving ? this.onFoot(leg, part) : null;
+      here = foot ?? (leg.kind === "walk" ? leg.from : leg.at);
+      const angle = foot ? foot.angle : ((90 - this.bearing) * Math.PI) / 180;
+      want = foot ? 90 - (angle * 180) / Math.PI : this.bearing;
+      speed = far / this.seconds(leg);
+      stage.traveller.walk = { lon: here.lon, lat: here.lat, angle, moving };
+      stage.traveller.route = foot && leg.kind === "walk" ? this.courses.get(leg)!.points : null;
       eta = Math.max(0, leg.t1 - t);
     }
 
@@ -370,7 +404,7 @@ export class Voyage {
     const leg = this.legs.find((l) => t < l.t1) ?? this.legs[this.legs.length - 1];
     if (leg.kind === "wait") return leg.at;
     const k = Math.min(1, Math.max(0, (t - leg.t0) / (leg.t1 - leg.t0 || 1)));
-    if (leg.kind === "walk") return { lon: leg.from.lon + (leg.to.lon - leg.from.lon) * k, lat: leg.from.lat + (leg.to.lat - leg.from.lat) * k };
+    if (leg.kind === "walk") return this.onFoot(leg, k);
     locate(this.host.net, leg.pattern, leg.f0 + (leg.f1 - leg.f0) * k);
     return { lon: spot.lon, lat: spot.lat };
   }
@@ -430,8 +464,8 @@ export class Voyage {
     if (this.shot !== "auto") look = this.shot;
     else if (onBridge) look = "wide";
     else if (leg.kind === "wait") look = "front";
-    else if (leg.kind === "walk") look = "behind";
-    else if (this.directed) look = part < 0.34 ? "behind" : part < 0.7 ? "beside" : "above";
+    else if (leg.kind === "walk") look = leg === this.legs[this.legs.length - 1] && part > 0.45 ? "arrive" : "behind";
+    else if (this.directed) look = part < 0.2 ? "depart" : part < 0.46 ? "left" : part < 0.8 ? "behind" : "above";
     else look = REEL[Math.floor((now - this.begun) / 1000 / REEL_SECONDS) % REEL.length];
     const goal = { ...LOOKS[look] };
     // Yanından geçilen yer kadraja girsin diye kamera ona doğru döner.
@@ -457,7 +491,12 @@ export class Voyage {
     this.over = true;
     this.off();
     this.host.stage.setHero(null);
-    this.host.stage.traveller.end();
+    const { traveller } = this.host.stage;
+    // Vardıysa kedi orada oturur; kart kapanınca `MapController.settle` kaldırır.
+    if (finished && traveller.walk) {
+      traveller.walk = { ...traveller.walk, moving: false };
+      traveller.goal = null;
+    } else traveller.end();
     this.host.stage.expect(null);
     this.restore();
     this.done(finished);

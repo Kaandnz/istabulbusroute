@@ -217,7 +217,8 @@ export class Cat {
 
   /** Haritada gece de seçilsin. */
   light(night: number) {
-    this.material.color.setScalar(1.05 + night * 1.15);
+    // Fenerin sıcak ışığı üstüne vurur; koyu sokakta siluet değil, kedi görünür.
+    this.material.color.setRGB(1.05 + night * 2.5, 1.05 + night * 2.1, 1.05 + night * 1.6);
   }
 
   /** Sevildi: gözlerini kapatıp zıplar. */
