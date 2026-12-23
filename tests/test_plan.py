@@ -1,0 +1,147 @@
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from server.data import BUILD, Live
+from server.journeys import TRANSFER_BUFFER, WORTH_TRANSFER
+
+KADIKOY = (40.9925, 29.0236)
+TAKSIM = (41.0370, 28.9850)
+LEVENT = (41.0862, 29.0066)
+AGVA = (41.1370, 29.8560)
+SILIVRI = (41.0740, 28.2470)
+
+
+def split(plan):
+    direct = [j for j in plan["journeys"] if len(plan["options"][j[0]]["legs"]) == 1]
+    change = [j for j in plan["journeys"] if len(plan["options"][j[0]]["legs"]) == 2]
+    return direct, change
+
+
+@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+class PlanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = Live().get()
+        cls.there = cls.data.plan(TAKSIM, LEVENT, 0)
+        cls.back = cls.data.plan(LEVENT, TAKSIM, 0)
+        cls.crossing = cls.data.plan(KADIKOY, TAKSIM, 0)
+
+    def test_direct_buses_between_two_points(self):
+        direct, _ = split(self.there)
+        self.assertGreater(len(direct), 100)
+        for _, board, alight in direct:
+            self.assertGreater(alight, board)
+            self.assertLess(alight - board, 3 * 3600)
+
+    def test_journeys_are_in_departure_order(self):
+        for plan in (self.there, self.crossing):
+            leaves = [j[1] for j in plan["journeys"]]
+            self.assertEqual(leaves, sorted(leaves))
+
+    def test_transfer_connects_places_without_a_direct_bus(self):
+        direct, change = split(self.crossing)
+        self.assertEqual(direct, [])
+        self.assertTrue(change)
+
+    def test_every_transfer_can_be_caught(self):
+        for plan in (self.there, self.back, self.crossing):
+            for option, *times in split(plan)[1]:
+                walk = plan["options"][option]["walks"][1]["seconds"]
+                on, off, next_on, next_off = times
+                self.assertLess(on, off)
+                self.assertGreaterEqual(next_on - off, walk + TRANSFER_BUFFER - 2)
+                self.assertLess(next_on, next_off)
+
+    def test_transfer_times_come_from_real_trips(self):
+        for option, *times in split(self.crossing)[1]:
+            for leg, on, off in zip(
+                self.crossing["options"][option]["legs"], times[::2], times[1::2]
+            ):
+                trips = self.data.db.execute(
+                    "SELECT start, duration FROM trips WHERE pattern_id=? AND service=0",
+                    (leg["pattern"],),
+                )
+                a, b = leg["frac"]
+                self.assertTrue(
+                    any(abs(s + d * a - on) <= 1 and abs(s + d * b - off) <= 1 for s, d in trips)
+                )
+
+    def test_transfer_is_only_offered_when_it_saves_time(self):
+        def door_to_door(j):
+            walks = self.there["options"][j[0]]["walks"]
+            return j[1] - walks[0]["seconds"], j[-1] + walks[-1]["seconds"]
+
+        direct, change = split(self.there)
+        rides = [door_to_door(j) for j in direct]
+        for j in change:
+            leave, arrive = door_to_door(j)
+            # Yürüme süreleri saniyeye yuvarlandığı için 2 saniyelik pay bırakılır.
+            better = [a for l, a in rides if l >= leave + 2 and a < arrive + WORTH_TRANSFER - 2]
+            self.assertEqual(better, [])
+
+    def test_unconnected_places_have_no_journey(self):
+        self.assertEqual(self.data.plan(AGVA, SILIVRI, 0)["journeys"], [])
+
+    def test_only_ring_buses_serve_both_directions(self):
+        def patterns(plan):
+            return {plan["options"][j[0]]["legs"][0]["pattern"] for j in split(plan)[0]}
+
+        go, back = patterns(self.there), patterns(self.back)
+        self.assertTrue(go and back)
+        rings = {r[0] for r in self.data.db.execute("SELECT id FROM patterns WHERE ring")}
+        self.assertEqual(go & back - rings, set())
+
+    def test_ring_bus_shows_where_it_is_heading(self):
+        ring = max(
+            (p for p in self.data.line("63")["patterns"] if p["ring"]),
+            key=lambda p: p["tripCount"],
+        )
+        self.assertNotEqual(ring["to"], ring["from"])
+        early, late = ring["stops"][3]["id"], ring["stops"][-4]["id"]
+        towards = lambda sid: {d[3] for d in self.data.stop(sid, 0)["departures"] if d[1] == "63"}
+        self.assertIn(ring["to"], towards(early))
+        self.assertIn(ring["from"], towards(late))
+
+    def test_stop_times_match_line_times(self):
+        line = self.data.line("14B")
+        pattern = line["patterns"][0]
+        stop = pattern["stops"][10]
+        start, duration = pattern["trips"][0][0]
+        expected = int(start + duration * stop["frac"])
+        times = [d[0] for d in self.data.stop(stop["id"], 0)["departures"] if d[1] == "14B"]
+        self.assertTrue(any(abs(t - expected) <= 1 for t in times))
+
+
+@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+class PlaceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = Live().get()
+        cls.places = {p[0]: p for p in cls.data.index()["places"]}
+
+    def test_all_districts_are_present(self):
+        districts = [p for p in self.places.values() if p[2] == "ilçe"]
+        self.assertEqual(len(districts), 39)
+
+    def test_same_name_in_two_districts_stays_apart(self):
+        self.assertEqual(self.places["cihangir-beyoglu"][3], "Beyoğlu")
+        self.assertEqual(self.places["cihangir-avcilar"][3], "Avcılar")
+
+    def test_every_place_is_near_a_stop(self):
+        for _, name, _, _, lat, lon in self.places.values():
+            self.assertTrue(self.data.planner.near(lat, lon, 450), name)
+
+    def test_around_lists_lines_and_stops(self):
+        _, _, _, _, lat, lon = self.places["kadikoy"]
+        around = self.data.around(lat, lon, 0)
+        self.assertIn("19F", {line[0] for line in around["lines"]})
+        walks = [s["walk"] for s in around["stops"]]
+        self.assertEqual(walks, sorted(walks))
+
+
+if __name__ == "__main__":
+    unittest.main()

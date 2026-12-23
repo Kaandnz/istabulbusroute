@@ -1,0 +1,147 @@
+import { useSyncExternalStore } from "react";
+import { clock, DAY_SECONDS } from "./clock";
+import type { Place, Service, StopInfo, Trip } from "./types";
+
+export const useClock = () => {
+  useSyncExternalStore(clock.subscribe, clock.snapshot);
+  return clock;
+};
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+export const hhmm = (seconds: number) => {
+  const m = Math.floor(seconds / 60);
+  return `${two(Math.floor(m / 60) % 24)}:${two(m % 60)}`;
+};
+
+export const minutes = (seconds: number) => Math.max(1, Math.round(seconds / 60));
+
+/** Ekranda yazan iki saatin farkı; yuvarlama yüzünden bir dakika oynamasın. */
+export const span = (from: number, to: number) => Math.floor(to / 60) - Math.floor(from / 60);
+
+export const number = new Intl.NumberFormat("tr-TR");
+
+export const distance = (m: number) =>
+  m < 1000
+    ? `${Math.round(m / 10) * 10} m`
+    : `${(m / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 })} km`;
+
+export const SERVICE_NAMES: Record<Service, string> = {
+  0: "Hafta içi",
+  6: "Cumartesi",
+  7: "Pazar",
+};
+
+/** Durak tarifi çoğunlukla yön, bazen peron veya son durak bilgisidir. */
+export const towardsText = (towards: string) =>
+  /peron|son ?durak|\(/i.test(towards) ? towards : `${towards} yönü`;
+
+export const upper = (text: string) => text.toLocaleUpperCase("tr");
+
+/** Tarife gece yarısını 24:30 gibi yazar; "şu an"dan sonraki geçişe kalan süreyi verir. */
+export function until(time: number, now: number): number {
+  if (time >= now) return time - now;
+  return time - DAY_SECONDS >= now ? time - DAY_SECONDS - now : Infinity;
+}
+/** 24:30'da kalkan sefer, 00:30'da "bugünün" listesinde de görünsün. */
+export function wait(time: number, now: number): number {
+  const late = time >= DAY_SECONDS ? time - DAY_SECONDS : Infinity;
+  return late >= now ? Math.min(late - now, until(time, now)) : until(time, now);
+}
+
+export function nextAt(trips: Trip[], frac: number, now: number): number | null {
+  let best = Infinity;
+  for (const [start, duration] of trips) best = Math.min(best, wait(start + duration * frac, now));
+  return best === Infinity ? null : now + best;
+}
+
+const FOLD: Record<string, string> = { ı: "i", ş: "s", ç: "c", ğ: "g", ö: "o", ü: "u", â: "a", î: "i" };
+export const fold = (s: string) =>
+  s.toLocaleLowerCase("tr").replace(/[ışçğöüâî]/g, (c) => FOLD[c]).trim();
+
+export function score(name: string, query: string): number {
+  if (name === query) return 4;
+  if (name.startsWith(query)) return 3;
+  if (name.includes(` ${query}`)) return 2;
+  return name.includes(query) ? 1 : 0;
+}
+
+/** Arama kutularının ortak dizini; adlar bir kez sadeleştirilir. */
+export interface SearchNames {
+  stops: string[];
+  places: { name: string; district: string }[];
+}
+
+export const searchNames = (index: { stops: StopInfo[]; places: Place[] }): SearchNames => ({
+  stops: index.stops.map((s) => fold(s.name)),
+  places: index.places.map((p) => ({ name: fold(p.name), district: fold(p.district) })),
+});
+
+/** "Caferağa Mah." ile "caferaga" aynı aramadır. */
+const areaQuery = (text: string) =>
+  fold(text)
+    .replace(/[.,/]+/g, " ")
+    .replace(/(^|\s)(mahallesi|mahalle|mah|mh|ilcesi|ilce|semti|koyu)(?=\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const KIND_ORDER = ["ilçe", "semt", "mahalle", "köy"];
+
+/** İlçe, mahalle ve semtler. "moda kadıköy" gibi ilçeyle birlikte yazımı da anlar. */
+export function searchAreas(places: Place[], names: SearchNames, text: string, limit = 6): Place[] {
+  const q = areaQuery(text);
+  if (q.length < 2) return [];
+  const words = q.split(" ");
+  const found: { place: Place; rank: number }[] = [];
+  places.forEach((place, i) => {
+    const { name, district } = names.places[i];
+    let rank = score(name, q) * 2;
+    if (!rank && words.length > 1) {
+      const all = `${name} ${district}`;
+      const fits = words.every((w) => all.startsWith(w) || all.includes(` ${w}`));
+      if (fits && words.some((w) => score(name, w))) rank = 5;
+    }
+    if (rank > 2) found.push({ place, rank });
+  });
+  return found
+    .sort(
+      (a, b) =>
+        b.rank - a.rank ||
+        KIND_ORDER.indexOf(a.place.kind) - KIND_ORDER.indexOf(b.place.kind) ||
+        a.place.name.localeCompare(b.place.name, "tr"),
+    )
+    .slice(0, limit)
+    .map((x) => x.place);
+}
+
+export const placeTitle = (p: Place) => (p.kind === "ilçe" ? p.name : `${p.name}, ${p.district}`);
+export const placeKind = (p: Place) => (p.kind === "ilçe" ? "ilçe" : `${p.district}, ${p.kind}`);
+
+/** Aynı addaki yakın durakları (yolun iki yakası) tek yer sayar. */
+export interface StopGroup {
+  name: string;
+  lat: number;
+  lon: number;
+  stops: number;
+  lineCount: number;
+}
+
+export function searchStopGroups(stops: StopInfo[], names: SearchNames, query: string, limit = 7): StopGroup[] {
+  const q = fold(query);
+  if (q.length < 2) return [];
+  const groups: (StopGroup & { rank: number })[] = [];
+  stops.forEach((s, i) => {
+    const rank = score(names.stops[i], q);
+    if (!rank) return;
+    const near = groups.find(
+      (g) => g.name === s.name && Math.abs(g.lat - s.lat) < 0.006 && Math.abs(g.lon - s.lon) < 0.008,
+    );
+    if (near) {
+      near.lat += (s.lat - near.lat) / (near.stops + 1);
+      near.lon += (s.lon - near.lon) / (near.stops + 1);
+      near.stops++;
+      near.lineCount = Math.max(near.lineCount, s.lineCount);
+    } else groups.push({ name: s.name, lat: s.lat, lon: s.lon, stops: 1, lineCount: s.lineCount, rank });
+  });
+  return groups.sort((a, b) => b.rank - a.rank || b.lineCount - a.lineCount).slice(0, limit);
+}

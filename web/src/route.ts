@@ -1,0 +1,68 @@
+/** Adres çubuğu = ekranın durumu. Bağlantı paylaşılınca aynı hat veya yolculuk açılır. */
+import { useSyncExternalStore } from "react";
+import type { LatLon } from "./types";
+
+export type Route =
+  | { view: "home" }
+  | { view: "line"; code: string; pattern: number | null }
+  | { view: "stop"; id: number }
+  | { view: "place"; id: string }
+  | { view: "plan"; from: LatLon | null; to: LatLon | null };
+
+const point = (text: string | undefined): LatLon | null => {
+  const [lat, lon] = (text ?? "").split(",").map(Number);
+  return lat && lon ? { lat, lon } : null;
+};
+const text = (p: LatLon | null) => (p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : "-");
+
+function parse(hash: string): Route {
+  const [view, a, b] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
+  if (view === "hat" && a) return { view: "line", code: a, pattern: b ? Number(b) : null };
+  if (view === "durak" && Number(a)) return { view: "stop", id: Number(a) };
+  if (view === "yer" && a) return { view: "place", id: a };
+  if (view === "yol") return { view: "plan", from: point(a), to: point(b) };
+  return { view: "home" };
+}
+
+export function href(route: Route): string {
+  switch (route.view) {
+    case "line":
+      return `#/hat/${encodeURIComponent(route.code)}${route.pattern != null ? `/${route.pattern}` : ""}`;
+    case "stop":
+      return `#/durak/${route.id}`;
+    case "place":
+      return `#/yer/${encodeURIComponent(route.id)}`;
+    case "plan":
+      return `#/yol/${text(route.from)}/${text(route.to)}`;
+    default:
+      return "#/";
+  }
+}
+
+export function go(route: Route, replace = false) {
+  if (replace) {
+    history.replaceState(null, "", href(route));
+    dispatchEvent(new HashChangeEvent("hashchange"));
+  } else location.hash = href(route);
+}
+
+// Doğrudan bağlantıyla gelen birini "Geri" ile siteden çıkarma.
+let moves = 0;
+addEventListener("hashchange", (e) => {
+  if (e.isTrusted) moves++;
+});
+export function goBack() {
+  if (moves > 0) history.back();
+  else go({ view: "home" });
+}
+
+let cached = { hash: "\0", route: { view: "home" } as Route };
+const snapshot = () => {
+  if (cached.hash !== location.hash) cached = { hash: location.hash, route: parse(location.hash) };
+  return cached.route;
+};
+const subscribe = (f: () => void) => {
+  addEventListener("hashchange", f);
+  return () => removeEventListener("hashchange", f);
+};
+export const useRoute = () => useSyncExternalStore(subscribe, snapshot);
