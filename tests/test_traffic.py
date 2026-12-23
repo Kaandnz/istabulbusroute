@@ -10,6 +10,8 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 from traffic import LIMITS, geohash6
 
 BUILD = ROOT / "data" / "build"
+# Repodaki hazır veriyle kurulan kopyada ara tablolar yoktur.
+FULL = (BUILD / "current").exists() and (BUILD / (BUILD / "current").read_text().strip() / "otobus.sqlite").exists()
 
 
 class TrafficTest(unittest.TestCase):
@@ -18,7 +20,7 @@ class TrafficTest(unittest.TestCase):
         self.assertEqual(geohash6(41.1575317382813, 28.8885498046875), "sxkd1k")
         self.assertEqual(geohash6(41.0037231445313, 29.3060302734375), "sxkc6b")
 
-    @unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+    @unittest.skipUnless(FULL, "önce pipeline/build.py çalıştırılmalı")
     def test_only_road_vehicles_slow_down(self):
         db = sqlite3.connect(BUILD / (BUILD / "current").read_text().strip() / "otobus.sqlite")
         spread = """SELECT MAX(duration) * 1.0 / MIN(duration) FROM trips WHERE service = 0 AND pattern_id =

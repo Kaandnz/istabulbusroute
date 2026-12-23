@@ -4,6 +4,7 @@
     .venv/bin/python deploy/hazirla.py
 
 Klasörün içindekiler herhangi bir dosya barındırma hizmetine konabilir; alt klasörde de çalışır.
+`--sakla`: son veriyi `yayin-verisi/` klasörüne koyar; GitHub, İBB'ye ulaşamazsa siteyi bununla kurar.
 """
 
 from __future__ import annotations
@@ -16,9 +17,21 @@ ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "deploy" / "out" / "site"
 BUILD = ROOT / "data" / "build"
 DIST = ROOT / "web" / "dist"
+SAVED = ROOT / "yayin-verisi"
+
+
+def save() -> None:
+    version = (BUILD / "current").read_text().strip()
+    if SAVED.exists():
+        shutil.rmtree(SAVED)
+    shutil.copytree(BUILD / version / "veri", SAVED / version / "veri")
+    shutil.copy(BUILD / version / "meta.json", SAVED / version / "meta.json")
+    print(f"Saklandı: {SAVED.relative_to(ROOT)}/{version}")
 
 
 def main() -> None:
+    if "--sakla" in sys.argv:
+        return save()
     if not (DIST / "index.html").exists():
         sys.exit("Önce arayüzü derle: npm --prefix web run build")
     if not (BUILD / "current").exists():

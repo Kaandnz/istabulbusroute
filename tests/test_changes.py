@@ -13,9 +13,11 @@ sys.path.insert(0, str(ROOT / "pipeline"))
 import changes
 
 BUILD = ROOT / "data" / "build"
+# Repodaki hazır veriyle kurulan kopyada ara tablolar yoktur.
+FULL = (BUILD / "current").exists() and (BUILD / (BUILD / "current").read_text().strip() / "otobus.sqlite").exists()
 
 
-@unittest.skipUnless((BUILD / "current").exists(), "önce pipeline/build.py çalıştırılmalı")
+@unittest.skipUnless(FULL, "önce pipeline/build.py çalıştırılmalı")
 class ChangesTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

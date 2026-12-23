@@ -261,7 +261,7 @@ npm --prefix web run build
 
 Bu klasörü dosya barındıran herhangi bir yere koy: GitHub Pages, Cloudflare Pages, Firebase Hosting... Alt klasörde de çalışır. Firebase için ayarlar hazırdır: `firebase deploy --only hosting`. Tarife değişince veriyi kurup klasörü yeniden yükle.
 
-**Kendiliğinden yayın:** `main` dalına her push'ta GitHub tarifeyi günceller, testleri çalıştırır ve siteyi Firebase'e yükler ([firebase-hosting-merge.yml](.github/workflows/firebase-hosting-merge.yml)). Her gece de yeni tarifeye bakar, değiştiyse yayınlar. Test geçmezse site eski haliyle kalır.
+**Kendiliğinden yayın:** `main` dalına her push'ta GitHub tarifeyi günceller, testleri çalıştırır ve siteyi Firebase'e yükler ([firebase-hosting-merge.yml](.github/workflows/firebase-hosting-merge.yml)). Her gece de yeni tarifeye bakar, değiştiyse yayınlar. Test geçmezse site eski haliyle kalır. GitHub İBB'ye ulaşamazsa repodaki hazır veri (`yayin-verisi/`) kullanılır; yeni tarifeyi oraya koymak için: `.venv/bin/python deploy/hazirla.py --sakla`.
 
 </details>
 
@@ -370,6 +370,7 @@ web/src/
 web/tests/         45 test: motor, arama, anlık servisler
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
+yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca
 .github/           push'ta ve her gece kendiliğinden yayın
 docs/media/        bu sayfadaki görüntüler
 ```
