@@ -710,4 +710,5 @@ export const EN: Record<string, string> = {
   "Sıradaki iskelede in": "Get off at the next pier",
   "Bu ekran açılamadı. İnternetini kontrol edip yeniden dene.": "This screen couldn't open. Check your connection and try again.",
   "Yeniden dene": "Try again",
+  "Önden": "From the front",
 };

@@ -77,6 +77,7 @@ const SPEEDS = [1, 4, 12];
 const CAMERA: Record<VoyageStep["camera"], string> = {
   auto: "Kamera kendi geziyor",
   behind: "Arkadan",
+  front: "Önden",
   beside: "Yandan",
   above: "Yukarıdan",
   free: "Sen çeviriyorsun",

@@ -52,10 +52,10 @@ export interface VoyageStep {
   camera: Shot | "auto" | "free";
 }
 
-export type Shot = "behind" | "beside" | "above";
+export type Shot = "behind" | "front" | "beside" | "above";
 
 /** Bakış: yola göre dönüş, eğim ve yakınlık farkı. */
-const LOOKS: Record<Shot | "left" | "front" | "wide" | "depart" | "arrive", { orbit: number; pitch: number; zoom: number }> = {
+const LOOKS: Record<Shot | "left" | "wide" | "depart" | "arrive", { orbit: number; pitch: number; zoom: number }> = {
   behind: { orbit: -15, pitch: 75, zoom: 0 },
   beside: { orbit: -68, pitch: 73, zoom: 0.25 },
   left: { orbit: 56, pitch: 72, zoom: 0.15 },
@@ -69,7 +69,7 @@ const LOOKS: Record<Shot | "left" | "front" | "wide" | "depart" | "arrive", { or
 /** Kendi haline bırakılınca açılar bu sırayla, her biri dokuz saniye. */
 const REEL = ["behind", "beside", "above", "left", "behind", "front"] as const;
 const REEL_SECONDS = 9;
-const SHOTS: Shot[] = ["behind", "beside", "above"];
+const SHOTS: Shot[] = ["behind", "front", "beside", "above"];
 /** Bir yer kaç metreden görülür ve kaç saniye gösterilir. */
 const SEEN = 620;
 const SHOW = 4.6;
@@ -97,6 +97,8 @@ export class Voyage {
   private pitch: number;
   private zoom: number;
   private manual: { orbit: number; pitch: number; zoom: number } | null = null;
+  /** Parmak kalkınca süren dönüş, derece/s. */
+  private spin = 0;
   private shot: Shot | "auto" = "auto";
   private begun = performance.now();
   private last = performance.now();
@@ -138,13 +140,28 @@ export class Voyage {
     const canvas = map.getCanvasContainer();
     const handlers = [map.dragPan, map.scrollZoom, map.doubleClickZoom, map.touchZoomRotate, map.keyboard, map.dragRotate];
     handlers.forEach((h) => h.disable());
+    // Haritanın kendi hareketleri kapanınca tarayıcı parmağı sayfa kaydırması sanıp ilk kımıltıda kesiyordu.
+    canvas.style.touchAction = "none";
     const fingers = new Map<number, { x: number; y: number }>();
     const spread = () => {
       const [a, b] = [...fingers.values()];
       return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
     };
     const own = () => (this.manual ??= { orbit: this.orbit, pitch: this.pitch, zoom: 0 });
-    const down = (e: PointerEvent) => void fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // Telefonda yarım ekranlık kaydırma tam arkaya baktırır; farede ince ayar kalır.
+    const degrees = (e: PointerEvent) => (e.pointerType === "touch" ? Math.max(0.35, 360 / Math.min(innerWidth, innerHeight)) : 0.35);
+    let [pace, moved] = [0, 0];
+    let tap = { at: 0, x: 0, y: 0 };
+    const down = (e: PointerEvent) => {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.spin = pace = 0;
+      if (fingers.size > 1) return;
+      // Çift dokunuş arkaya döndürür, bir daha çift dokunuş geri.
+      if (e.timeStamp - tap.at < 320 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 40) {
+        own().orbit += 180;
+        tap.at = 0;
+      } else tap = { at: e.timeStamp, x: e.clientX, y: e.clientY };
+    };
     const move = (e: PointerEvent) => {
       const before = fingers.get(e.pointerId);
       if (!before) return;
@@ -156,12 +173,19 @@ export class Voyage {
         if (wide && now) own().zoom += Math.log2(now / wide);
       } else if (this.manual || Math.hypot(dx, dy) > 1) {
         const m = own();
-        m.orbit += dx * 0.35;
+        const turn = dx * degrees(e);
+        m.orbit += turn;
+        pace += (turn / Math.max(0.004, (e.timeStamp - moved) / 1000) - pace) * 0.35;
+        moved = e.timeStamp;
         m.pitch = Math.min(77, Math.max(18, m.pitch - dy * 0.2));
       }
       if (this.manual) this.manual.zoom = Math.min(1.4, Math.max(-3, this.manual.zoom));
     };
-    const up = (e: PointerEvent) => void fingers.delete(e.pointerId);
+    const up = (e: PointerEvent) => {
+      if (!fingers.delete(e.pointerId) || fingers.size) return;
+      // Fırlatınca dönüş biraz daha sürer; parmak durup kalktıysa olduğu yerde kalır.
+      if (e.timeStamp - moved < 70) this.spin = Math.max(-420, Math.min(420, pace));
+    };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       const m = own();
@@ -173,6 +197,7 @@ export class Voyage {
     addEventListener("pointerup", up);
     addEventListener("pointercancel", up);
     this.off = () => {
+      canvas.style.touchAction = "";
       handlers.forEach((h) => h.enable());
       map.touchZoomRotate.disableRotation();
       canvas.removeEventListener("pointerdown", down);
@@ -485,7 +510,11 @@ export class Voyage {
       goal.pitch = 74;
       goal.zoom = -0.35;
     }
-    if (this.manual) Object.assign(goal, this.manual);
+    if (this.manual) {
+      this.manual.orbit += this.spin * dt;
+      this.spin *= Math.exp(-dt * 3.4);
+      Object.assign(goal, this.manual);
+    }
     const quick = this.manual ? 9 : now - this.begun < 3000 ? 1.5 : 0.95;
     const k = calm ? 1 : 1 - Math.exp(-dt * quick);
     const swing = this.manual ? goal.orbit - this.orbit : ((goal.orbit - this.orbit + 540) % 360) - 180;
