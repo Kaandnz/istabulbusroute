@@ -125,7 +125,7 @@ export function VoyageBar({ trip, step, run, onLeave }: { trip: Trip; step: Voya
   useEffect(() => {
     if (!sound || trip.kind !== "ride" || clock.rate > 4 || step.eta > 45 || said.current === String(step.index)) return;
     said.current = String(step.index);
-    announce(t(last ? "Son durak, {name}" : "Sıradaki durak, {name}", { name: step.next }), getLang());
+    announce(last ? t("Son durak, {name}", { name: step.next }) : step.next, getLang());
   }, [step, sound]);
 
   // Ortam sesi kendi paketinde iner; ses kapalıysa hiç inmez.

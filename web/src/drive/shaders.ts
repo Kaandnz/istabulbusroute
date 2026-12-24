@@ -116,15 +116,57 @@ void main() {
     base *= 1.0 - mend * 0.13 * mid;
     gloss = 0.5 + patches;
     bool busway = abs(face - ${FACE.busway}.0) < 0.5, runway = abs(face - ${FACE.runway}.0) < 0.5;
-    float both = step(9.5, face) * step(face, 29.5);
-    float lanes = busway ? 1.0 : runway ? 0.0 : face - both * 10.0;
+    float both = step(9.5, face) * step(face, 20.5);
+    bool cobble = face > 20.5 && face < 29.5;
+    float lanes = busway ? 1.0 : runway || cobble ? 0.0 : face - both * 10.0;
+    float close = 1.0 - smoothstep(0.012, 0.06, w);
+    if (cobble) {
+      // Ara sokak: şaşırtmalı kilit parke
+      vec2 q = at / vec2(0.25, 0.125);
+      q.x += 0.5 * mod(floor(q.y), 2.0);
+      vec2 e = abs(fract(q) - 0.5) * vec2(0.25, 0.125);
+      float joint = smoothstep(0.0, 0.012 + w, min(0.125 - e.x, 0.0625 - e.y));
+      base = vec3(0.475, 0.462, 0.445) * (1.0 + patches * 0.2 + (hash21(floor(q)) - 0.5) * 0.2 * fine) * mix(1.0, 0.62 + 0.38 * joint, fine);
+    } else {
+      // İri taneli karışım ve ince çatlaklar
+      base *= 1.0 + ((vnoise(at * 61.0) - 0.5) * 0.34 + (vnoise(at * 23.0 + 5.0) - 0.5) * 0.2) * close;
+      float vein = abs(vnoise(at * 0.55 + vnoise(at * 1.9) * 0.35) - 0.5);
+      base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.004 + w * 0.25, vein)) * smoothstep(0.6, 0.72, vnoise(at * 0.13 + 7.0)) * close;
+    }
     if (busway) base *= vec3(1.12, 0.93, 0.88);
     float room = min(vRoom.x, vRoom.y);
     if (lanes > 0.5 && halfWide > 2.1) {
       float laneWide = 2.0 * halfWide / lanes;
       float s = (side + halfWide) / laneWide;
       float rut = abs(abs(fract(s) - 0.5) * laneWide - 0.85);
-      base *= 1.0 - 0.07 * (1.0 - smoothstep(0.1, 0.45, rut)) * mid;
+      base *= 1.0 - 0.11 * (1.0 - smoothstep(0.1, 0.45, rut)) * mid;
+      float lane = floor(s);
+      // Kazılıp kapatılmış yer: koyu dolgu, zift çerçeve
+      float cell = floor(along / 12.0);
+      float roll = hash21(vec2(cell * 1.7 + lane * 13.1, floor(halfWide * 7.0) + lane));
+      if (roll > 0.74) {
+        vec2 c = vec2((lane + 0.5) * laneWide - halfWide + (roll - 0.87) * 3.0, (cell + 0.5) * 12.0 + (fract(roll * 37.0) - 0.5) * 4.0);
+        vec2 e = abs(vec2(side, along) - c) - vec2(0.5 + 0.7 * fract(roll * 91.0), 0.8 + 2.4 * fract(roll * 53.0));
+        float box = max(e.x, e.y);
+        base *= 1.0 - 0.2 * (1.0 - smoothstep(-w, w, box)) * mid;
+        base *= 1.0 - 0.3 * stripe(abs(box), 0.03, w) * mid;
+      }
+      // Rögar kapağı: halka ve ızgara deseni
+      float hole = floor(along / 27.0);
+      float pick = hash21(vec2(hole * 3.1, floor(halfWide * 5.0) + 4.0));
+      vec2 m = vec2(side - ((floor(pick * lanes) + 0.5) * laneWide - halfWide + 0.3), along - (hole + 0.25 + 0.5 * fract(pick * 17.0)) * 27.0);
+      float r = length(m);
+      if (r < 0.6) {
+        float lid = 1.0 - smoothstep(0.33 - w, 0.33 + w, r);
+        vec2 g = abs(fract(m * 11.0) - 0.5);
+        base = mix(base, vec3(0.25, 0.245, 0.24) * (0.8 + 0.5 * step(0.2, min(g.x, g.y)) * close), lid);
+        base *= 1.0 - 0.5 * stripe(abs(r - 0.34), 0.018, w) - 0.16 * (1.0 - lid) * (1.0 - smoothstep(0.38, 0.55, r));
+        gloss += lid * 0.5;
+      }
+      // Kaldırım dibinde yağmur ızgarası
+      vec2 d2 = vec2(halfWide - 0.3 - abs(side), (fract(along / 23.0) - 0.5) * 23.0);
+      float grate = (1.0 - smoothstep(0.2 - w, 0.2 + w, abs(d2.x))) * (1.0 - smoothstep(0.34 - w, 0.34 + w, abs(d2.y)));
+      base = mix(base, vec3(0.2) * (0.35 + 1.1 * step(0.45, fract(along / 0.085)) * close + 0.5 * (1.0 - close)), grate * step(2.9, halfWide));
       float open = smoothstep(0.4, 1.2, room);
       float edge = step(both > 0.5 ? 3.7 : 2.6, halfWide);
       paint = stripe(abs(abs(side) - halfWide + 0.32), 0.07, ws) * edge * open;
@@ -144,7 +186,16 @@ void main() {
         float stop = stripe(abs((both > 0.5 && side > 0.0 ? vRoom.x : vRoom.y) - 5.5), 0.2, wa) * step(abs(side), halfWide - 0.4);
         paint = max(paint, stop);
       }
-      paint *= 0.82 + 0.28 * vnoise(at * 3.1);
+      // Çok şeritli yolda kavşağa yaklaşırken düz ok
+      if (lanes > 2.5) {
+        float left = both > 0.5 && side > 0.0 ? vRoom.x : vRoom.y;
+        float v = (left < 28.0 ? left - 10.0 : left - 44.0), u = abs(fract(s) - 0.5) * laneWide;
+        float shaft = (1.0 - smoothstep(0.08 - ws, 0.08 + ws, u)) * step(1.5, v) * step(v, 4.8);
+        float head = (1.0 - smoothstep(v * 0.26 - ws, v * 0.26 + ws, u)) * step(0.0, v) * step(v, 1.6);
+        paint = max(paint, max(shaft, head));
+      }
+      // Boya tekerlek altında aşınır, çatlaklardan asfalt görünür.
+      paint *= (0.8 + 0.3 * vnoise(at * 3.1)) * (1.0 - 0.5 * smoothstep(0.62, 0.8, vnoise(at * 7.0)) * fine);
     }
     if (runway) paint = max(stripe(abs(side), 0.45, ws) * step(fract(along / 50.0), 0.6), stripe(abs(abs(side) - halfWide + 1.5), 0.45, ws));
     // Kaldırımın dibinde biriken toz
@@ -162,7 +213,17 @@ void main() {
       joint = smoothstep(0.44, 0.49, max(q.x, q.y)) * fine;
       base = vec3(0.62, 0.595, 0.555) * (0.94 + 0.12 * hash21(floor(tile)) * fine + patches * 0.14) * (1.0 - joint * 0.16);
       float curb = 1.0 - smoothstep(0.3 - ws, 0.3 + ws, d);
-      base = mix(base, vec3(0.80, 0.79, 0.765) * (1.0 - 0.25 * stripe(abs(fract(along) - 0.5) - 0.0, 0.012, wa) * fine), curb);
+      // Görme engelli yolu: kabartmalı sarı şerit
+      if (halfWide > 3.1) {
+        float guide = stripe(abs(d - 1.15), 0.17, ws) * mid;
+        vec2 dots = abs(fract(at / 0.07) - 0.5);
+        base = mix(base, vec3(0.80, 0.63, 0.24) * (0.86 + 0.22 * step(length(dots), 0.3) * fine), guide);
+      }
+      vec3 stone = vec3(0.80, 0.79, 0.765);
+      // Kavşak ağzında bordür sarı siyah boyalıdır.
+      float mouth = min(vRoom.x, vRoom.y);
+      if (halfWide > 2.8) stone = mix(stone, mix(vec3(0.17), vec3(0.90, 0.71, 0.16), smoothstep(-wa, wa, abs(fract(along / 1.3) - 0.5) - 0.25)) * (0.86 + 0.24 * vnoise(at * 4.0)), step(0.0, mouth) * step(mouth, 13.0));
+      base = mix(base, stone * (1.0 - 0.25 * stripe(abs(fract(along) - 0.5) - 0.0, 0.012, wa) * fine), curb);
       base *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.07 + ws, abs(d - 0.33)));
       base *= 1.0 - 0.4 * (1.0 - smoothstep(0.0, 0.1 + ws, d));
     } else if (face < 31.5 || abs(face - ${FACE.plaza}.0) < 0.5) {
@@ -546,4 +607,39 @@ void main() {
   float rim = smoothstep(0.55, 0.92, side) * smoothstep(1.0, 0.94, side);
   float a = clamp((smoothstep(0.75, 0.1, side) * 0.75 + rim) * smoothstep(0.62 - vFoam.z * 0.5, 0.95, froth + vFoam.z * 0.32), 0.0, 1.0) * vFoam.z;
   gl_FragColor = vec4(uAmbient * 0.95 + uSunColor * 0.12, a * 0.85);
+}`;
+
+/** Hedefin yerdeki halkası: dışa doğru açılan dalga. */
+export const RING_VERTEX = `
+varying vec2 vAt;
+void main() { vAt = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+export const RING_FRAGMENT = `
+uniform float uTime; uniform vec3 uTone; varying vec2 vAt;
+void main() {
+  float r = length(vAt);
+  float edge = fwidth(r) + 0.012;
+  float rim = smoothstep(0.62 - edge, 0.62, r) * (1.0 - smoothstep(0.74, 0.74 + edge, r));
+  float wave = fract(uTime * 0.6);
+  float ripple = (1.0 - smoothstep(0.0, 0.07, abs(r - wave))) * (1.0 - wave);
+  float a = max(rim * 0.95, max(ripple * 0.7, (1.0 - smoothstep(0.0, 0.62, r)) * 0.12 + 0.16 * step(r, 0.62)));
+  gl_FragColor = vec4(mix(uTone, vec3(1.0), rim * 0.25), a * step(r, 1.0));
+}`;
+
+/** Trafik levhası: tek dokudan göz seçer, köşeleri kesilir; farda parlar. */
+export const PLATE_VERTEX = `
+attribute float aCell; varying vec2 vUv, vAt; varying vec3 vWorld, vNormal; uniform float uCells;
+void main() {
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vAt = uv * 2.0 - 1.0; vUv = vec2((aCell + uv.x) / uCells, uv.y); vWorld = world.xyz; vNormal = normalize(mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+export const PLATE_FRAGMENT = `
+varying vec2 vUv, vAt; varying vec3 vWorld, vNormal; uniform sampler2D uMap; ${LIT}
+${AIR}
+void main() {
+  vec4 t = texture2D(uMap, vUv);
+  if (t.a < 0.5) discard;
+  vec3 n = normalize(vNormal);
+  vec3 color = t.rgb * (uAmbient * 0.85 + uSunColor * max(dot(n, uSun), 0.0) * 0.6 + uNight * uLit * 0.25) + beam(t.rgb, vWorld, n) * 1.6;
+  gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
 }`;

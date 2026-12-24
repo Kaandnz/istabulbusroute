@@ -1,23 +1,22 @@
 /** Sürüş modu: araba ya da görev seçimi, tuvalin üstündeki göstergeler ve olanların duyurulması. */
-import { type PointerEvent as Press, useEffect, useRef, useState } from "react";
+import { type PointerEvent as Press, useEffect, useMemo, useRef, useState } from "react";
 import { type Index, loadLine } from "../api";
 import { announce, hush } from "../alive/sound";
-import type { Landmark } from "../alive/places";
 import { alive, useAlive } from "../alive/state";
 import { clock } from "../clock";
 import { mainPattern } from "../components/LinePanel";
 import { Icon } from "../components/ui";
-import { distance } from "../format";
+import { distance, searchNames } from "../format";
 import { getLang, t, useLang } from "../i18n";
 import { lineOf } from "../lines";
-import { useSettings } from "../settings";
 import type { LatLon, LineInfo } from "../types";
+import { Ask, type Sketch } from "./Ask";
 import { type Act, Controls } from "./controls";
 import { DUTIES } from "./fleet";
 import { Chooser } from "./Chooser";
 import { type CarId, carOf, CARS } from "./garage";
 import { planShift, type ShiftPlan } from "./jobs";
-import { Duty, Goals, Guide, Pads, Result, turnText } from "./Panels";
+import { Duty, Guide, Pads, Result, turnText } from "./Panels";
 import { log } from "./record";
 import type { Card, ShiftEvent } from "./shift";
 import "./drive.css";
@@ -40,7 +39,7 @@ type Stage = "loading" | "choosing" | "fetching" | "driving" | "result" | "faile
 export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; goal: Goal | null; duty: { line: string; pattern: number | null } | null; index: Index | null; onClose: () => void }) {
   useLang();
   const { sound } = useAlive();
-  const { home, work, recent } = useSettings();
+  const names = useMemo(() => index && searchNames(index), [index]);
   const view = useRef<HTMLDivElement>(null);
   const chart = useRef<HTMLCanvasElement>(null);
   const speed = useRef<HTMLElement>(null);
@@ -58,17 +57,19 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   const [busy, setBusy] = useState<string | null>(null);
   const [card, setCard] = useState<Card | null>(null);
   const [rate, setRate] = useState(1);
-  const [sights, setSights] = useState<{ place: Landmark; distance: number; r: number }[] | null>(null);
+  /** "Nereye gidiyorsun?" açık mı ve bulunan yol. */
+  const [asking, setAsking] = useState(false);
+  const [sketch, setSketch] = useState<Sketch | null | undefined>(undefined);
   const [note, setNote] = useState("");
   const [touch] = useState(() => matchMedia("(pointer: coarse)").matches);
   const said = useRef("");
 
-  const speak = (text: string) => alive.get().sound && announce(text, getLang());
+  const speak = (text: string, gong = false) => alive.get().sound && announce(text, getLang(), gong);
   const act = useRef<(what: Act) => void>(() => {});
   act.current = (what) => {
-    if (what === "leave") sights ? setSights(null) : onClose();
-    else if (what === "start") stage === "choosing" && tab === "free" && start();
-    else if (stage !== "driving") return;
+    if (what === "leave") asking ? setAsking(false) : onClose();
+    else if (what === "start") stage === "choosing" && tab === "free" ? board() : asking && goal && setAsking(false);
+    else if (stage !== "driving" || asking) return;
     else if (what === "horn") world.current?.horn();
     else if (what === "rescue") {
       if (!plan || DUTIES[plan.mode].ground === "road") world.current?.rescue();
@@ -81,7 +82,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   happened.current = (what, done) => {
     if (what === "closed" && plan) {
       const stop = world.current?.upcoming;
-      if (stop) speak(t("Sıradaki durak {stop}", { stop }));
+      if (stop) speak(stop, true);
     } else if (what === "missed") setNote(t("Durağı kaçırdın"));
     else if (what === "finished" && done) {
       log(done);
@@ -119,13 +120,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     const made = new DriveWorld(view.current!, at, saved.car, {
       ready: () => {
         setStage((s) => (s === "loading" ? "choosing" : s));
-        // Boş boş gezilmesin: yakındaki bir yapı hedef olarak gelir.
-        const first = made.sights().find((s) => s.distance > 650);
-        setGoal((g) => {
-          const next = g ?? (first ? { name: t(first.place.name), lat: first.place.lat, lon: first.place.lon, r: first.r } : null);
-          made.target = next;
-          return next;
-        });
+        if (asked) made.target = asked;
       },
       failed: () => setStage("failed"),
       report,
@@ -134,6 +129,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
         setNote(t("Vardın: {place}", { place: place.name }));
         speak(t("Vardın: {place}", { place: place.name }));
       },
+      routed: setSketch,
       shift: (what, done) => happened.current(what, done),
     });
     made.tint(carOf(saved.car).paints[saved.paint] ?? carOf(saved.car).paints[0]);
@@ -142,6 +138,8 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     made.before = () => {
       controls.current!.read(made.pedals);
       made.behind = controls.current!.behind;
+      // Nereye gidileceği söylenene dek araba yerinde çalışır.
+      if (still.current) Object.assign(made.pedals, { gas: 0, brake: 0, steer: 0, hand: true });
     };
     return () => {
       controls.current?.dispose();
@@ -150,9 +148,11 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
       world.current = null;
     };
   }, []);
+  const still = useRef(false);
+  still.current = asking;
   useEffect(() => {
-    if (world.current) world.current.paused = sights !== null || card !== null;
-  }, [sights, card]);
+    if (world.current) world.current.paused = card !== null;
+  }, [card]);
   useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => setNote(""), 2600);
@@ -183,6 +183,11 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     world.current?.go();
     setStage("driving");
     (document.activeElement as HTMLElement | null)?.blur();
+  };
+  /** Arabaya biner: motor çalışır, gidilecek yer belli değilse sorulur. */
+  const board = () => {
+    start();
+    if (!goal && index) setAsking(true);
   };
   const choose = (id: CarId, color: number) => {
     setCar({ car: id, paint: color });
@@ -239,9 +244,13 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     if (world.current) world.current.rate = next;
   };
   const aim = (next: Goal | null) => {
-    if (world.current) world.current.target = next;
+    setSketch(undefined);
     setGoal(next);
-    setSights(null);
+    if (world.current) world.current.target = next;
+  };
+  const ask = () => {
+    aim(null);
+    setAsking(true);
   };
 
   // Tuvali sürüklemek etrafa baktırır: ekranın kısa kenarının yarısı kadar kaydırma tam arkaya döndürür.
@@ -263,14 +272,9 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
 
   const driving = stage === "driving";
   const ground = plan ? DUTIES[plan.mode].ground : "road";
-  const saved = [
-    ...(home ? [{ ...home, label: t("Ev") }] : []),
-    ...(work ? [{ ...work, label: t("İş") }] : []),
-    ...recent.slice(0, 3).map((p) => ({ ...p, label: t("Son gidilen") })),
-  ];
-  const near = driving && told?.near && !plan && t(told.near.name) !== goal?.name ? told.near : null;
+  const near = driving && !asking && told?.near && !plan && t(told.near.name) !== goal?.name ? told.near : null;
   return (
-    <section className="drive" data-stage={stage} data-touch={touch || undefined} data-ground={ground} data-duty={plan ? true : undefined} aria-label={t("Araba sür")}>
+    <section className="drive" data-stage={stage} data-touch={touch || undefined} data-ground={ground} data-duty={plan ? true : undefined} data-asking={asking || undefined} aria-label={t("Araba sür")}>
       <div
         ref={view}
         className="drive-view"
@@ -329,7 +333,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
           paint={paint}
           onCar={choose}
           goal={asked ? (goal?.name ?? null) : null}
-          onGo={start}
+          onGo={board}
           onDuty={(line) => void take(line, null)}
           busy={busy}
         />
@@ -347,12 +351,12 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
             {plan && told.job ? (
               <Duty plan={plan} job={told.job} ground={ground} />
             ) : goal && told.target ? (
-              <Guide goal={goal} target={told.target} next={told.next} onOpen={() => setSights(world.current!.sights().filter((s) => s.distance > 120).slice(0, 14))} onSkip={() => world.current?.skip()} />
+              <Guide goal={goal} target={told.target} next={told.next} onOpen={ask} onSkip={() => world.current?.skip()} />
             ) : (
               !plan && (
-                <button type="button" className="drive-goal" onClick={() => setSights(world.current!.sights().filter((s) => s.distance > 120).slice(0, 14))}>
+                <button type="button" className="drive-goal" onClick={ask}>
                   <Icon name="pin" />
-                  <span>{t("Hedef seç")}</span>
+                  <span>{t("Nereye gidelim?")}</span>
                 </button>
               )
             )}
@@ -400,7 +404,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
               {near.year > 0 && <small>{near.year}</small>}
             </p>
           )}
-          {touch && controls.current && <Pads controls={controls.current} ground={ground} onHorn={() => act.current("horn")} />}
+          {touch && !asking && controls.current && <Pads controls={controls.current} ground={ground} onHorn={() => act.current("horn")} />}
         </>
       )}
       {note && (
@@ -417,7 +421,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
           onFree={() => quit("free")}
         />
       )}
-      {sights && <Goals sights={sights} saved={saved} current={goal} onPick={aim} onClose={() => setSights(null)} />}
+      {driving && asking && index && names && <Ask index={index} names={names} goal={goal} sketch={sketch} onPick={aim} onGo={() => setAsking(false)} />}
     </section>
   );
 }

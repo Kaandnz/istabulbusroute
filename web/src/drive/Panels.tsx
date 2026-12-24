@@ -1,10 +1,8 @@
 /** Sürerken görünenler: dönüş tarifi, vardiya paneli, karne, hedef listesi ve dokunmatik pedallar. */
-import { type PointerEvent as Press, useRef } from "react";
-import type { Landmark } from "../alive/places";
+import { type CSSProperties, type PointerEvent as Press, useRef } from "react";
 import { Badge, Icon } from "../components/ui";
 import { distance } from "../format";
 import { t } from "../i18n";
-import type { SavedPlace } from "../settings";
 import type { Controls } from "./controls";
 import type { ShiftPlan } from "./jobs";
 import type { Card, Ground } from "./shift";
@@ -56,20 +54,23 @@ export function Guide({ goal, target, next, onOpen, onSkip }: { goal: Goal; targ
 
 const clockText = (seconds: number) => `${Math.floor(Math.abs(seconds) / 60)}:${String(Math.round(Math.abs(seconds)) % 60).padStart(2, "0")}`;
 
-/** Vardiya tabelası: sıradaki durak, kalan yol, yolcu ve tarife. */
+/** Vardiya tabelası: araç içi hat çizgisi gibi; araç iki durak arasında ilerler. */
 export function Duty({ plan, job, ground }: { plan: ShiftPlan; job: NonNullable<Report["job"]>; ground: Ground }) {
   const boarding = job.phase === "start" || job.phase === "board";
   const close = !boarding && Math.abs(job.left) < (ground === "sea" ? 130 : 70);
+  // Kapılar açıkken durulan durak, giderken varılacak olan.
+  const next = job.phase === "start" ? 0 : job.index;
   const word = boarding
-    ? t(ground === "sea" ? "Yolcu alınıyor" : "Kapılar açık, yolcu biniyor")
+    ? t(ground === "sea" ? "Yolcu alınıyor" : "Yolcular biniyor")
     : close
-      ? t(job.left < -8 ? "Geçtin, geri gel" : ground === "sea" ? "Yavaşla, iskeleye yanaş" : ground === "rail" ? "Fren, peronda tam dur" : ground === "air" ? "Yavaşla, istasyonda dur" : "Yavaşla, cepte dur")
+      ? t(job.left < -8 ? "Geçtin, geri gel" : ground === "sea" ? "İskeleye yanaş" : ground === "road" ? "Cebe yanaş" : "Peronda dur")
       : distance(Math.max(0, job.left));
+  const shown = plan.stops.slice(Math.max(0, next - 1), Math.max(0, next - 1) + 3);
+  const first = Math.max(0, next - 1);
   return (
-    <div className="drive-duty" data-close={close || undefined} data-open={boarding || undefined}>
+    <div className="drive-duty" data-close={close || undefined} data-open={boarding || undefined} style={{ "--line": plan.color } as CSSProperties}>
       <Badge id={plan.line} />
-      <p>
-        <small>{boarding ? t("Durakta") : t("Sıradaki durak {n}/{m}", { n: job.index + 1, m: job.total })}</small>
+      <p aria-live="polite">
         <b key={job.stop}>{job.stop}</b>
         <span>{word}</span>
       </p>
@@ -78,16 +79,20 @@ export function Duty({ plan, job, ground }: { plan: ShiftPlan; job: NonNullable<
           <Icon name="people" />
           {job.aboard}
         </li>
-        <li title={t("Yolcu rahatlığı")} data-low={job.comfort < 60 || undefined}>
-          <Icon name="star" />
-          {Math.round(job.comfort)}
-        </li>
         <li title={t("Tarifeye göre")} data-low={job.late > 45 || undefined}>
           <Icon name="clock" />
-          {job.late > 0 ? "+" : "−"}
-          {clockText(job.late)}
+          {Math.abs(job.late) < 20 ? t("vaktinde") : t(job.late > 0 ? "{n} dk geç" : "{n} dk erken", { n: Math.max(1, Math.round(Math.abs(job.late) / 60)) })}
         </li>
       </ul>
+      <ol aria-hidden="true">
+        {shown.map((stop, i) => (
+          <li key={first + i} data-now={first + i === next || undefined} data-past={first + i < next || undefined}>
+            {i < shown.length - 1 && <u style={{ scale: `${first + i < next ? (boarding ? 1 : job.part) : 0} 1` }} />}
+            <i />
+            <span>{stop.name}</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -136,40 +141,6 @@ export function Result({ card, plan, onNext, onOther, onFree }: { card: Card; pl
           {t("Serbest gez")}
         </button>
       </div>
-    </div>
-  );
-}
-
-/** Nereye sürüleceği: önce kayıtlı yerler, sonra yakındaki yapılar. */
-export function Goals(props: { sights: { place: Landmark; distance: number; r: number }[]; saved: (SavedPlace & { label: string })[]; current: Goal | null; onPick: (goal: Goal | null) => void; onClose: () => void }) {
-  const row = (key: string, name: string, under: string, right: string, goal: Goal) => (
-    <li key={key}>
-      <button type="button" aria-current={goal.name === props.current?.name || undefined} onClick={() => props.onPick(goal)}>
-        <span>
-          {name}
-          <small>{under}</small>
-        </span>
-        {right && <b>{right}</b>}
-      </button>
-    </li>
-  );
-  return (
-    <div className="drive-goals" role="dialog" aria-label={t("Hedef seç")}>
-      <header>
-        <h2>{t("Nereye sürelim?")}</h2>
-        <button type="button" aria-label={t("Kapat")} onClick={props.onClose}>
-          <Icon name="close" />
-        </button>
-      </header>
-      <ul>
-        {props.saved.map((p) => row(`${p.label}${p.lat}`, p.name, p.label, "", { name: p.name, lat: p.lat, lon: p.lon, r: 35 }))}
-        {props.sights.map(({ place, distance: d, r }) => row(place.id, t(place.name), t(place.district), distance(d), { name: t(place.name), lat: place.lat, lon: place.lon, r }))}
-      </ul>
-      {props.current && (
-        <button type="button" className="drive-free" onClick={() => props.onPick(null)}>
-          {t("Hedefsiz gez")}
-        </button>
-      )}
     </div>
   );
 }

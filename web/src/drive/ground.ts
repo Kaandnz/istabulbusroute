@@ -85,6 +85,10 @@ export interface GroundTile {
   lamps: Float32Array;
   /** x, y, yön, tohum */
   parked: Float32Array;
+  /** Yol kenarındaki eşya: x, y, yön, türü (`PROP`). Çarpınca devrilir. */
+  props: Float32Array;
+  /** Trafik ışığı olan yol uçları: çizgi numarası * 2 + uç, kavşağın yarıçapı. */
+  signals: Float32Array;
   /** Ağaç gövdesi, lamba direği (boyu olmayan) ve park etmiş araba (boyunca çizgi). */
   posts: Float32Array;
   postGrid: Grid;
@@ -96,11 +100,13 @@ export interface GroundTile {
   signs: { name: string; x: number; y: number; nx: number; ny: number; tone: number }[];
 }
 
+/** Kaldırımdaki eşyalar. */
+export const PROP = { light: 0, cross: 1, fifty: 2, thirty: 3, nopark: 4, bollard: 5, bin: 6, bench: 7, cat: 8, box: 9, cone: 10, yield: 11, seventy: 12, planter: 13 } as const;
 export const WET = 512;
 export const CHUNKS = 8;
 
 /** Yüzey türleri; 1-6 arası şerit sayısıdır, iki yönlüyse 10 eklenir. */
-export const FACE = { plain: 0, twoWay: 10, walk: 30, path: 31, steps: 32, ballast: 33, tram: 34, busway: 35, runway: 36, dirt: 37, grass: 40, wood: 41, plaza: 42, graves: 43, pitch: 44 } as const;
+export const FACE = { plain: 0, twoWay: 10, cobble: 21, walk: 30, path: 31, steps: 32, ballast: 33, tram: 34, busway: 35, runway: 36, dirt: 37, grass: 40, wood: 41, plaza: 42, graves: 43, pitch: 44 } as const;
 
 interface Kind {
   rank: number;
@@ -212,7 +218,7 @@ function waysOf(tile: VectorTile, job: GroundJob, corner: P, size: number): Way[
     const ramp = !!p.ramp;
     // Metrobüs yolunda şerit sayısı sıfırdır: trafik oraya girmez.
     const lanes = kind === "busway" ? 0 : ramp ? 1 : k.lanes[oneway ? 0 : 1];
-    const face = kind === "busway" ? FACE.busway : kind === "track" ? FACE.dirt : k.rank < 2 ? FACE.plain : lanes + (oneway ? 0 : FACE.twoWay);
+    const face = kind === "busway" ? FACE.busway : kind === "track" ? FACE.dirt : k.rank < 2 ? FACE.cobble : lanes + (oneway ? 0 : FACE.twoWay);
     return { kind, rank: k.rank, half: (ramp ? NARROW : k.wide[oneway ? 0 : 1]) / 2, lanes, walk: k.walk, oneway, speed: ramp ? Math.min(k.speed, 12) : k.speed, face };
   });
   add("aeroway", (p) =>
@@ -221,6 +227,32 @@ function waysOf(tile: VectorTile, job: GroundJob, corner: P, size: number): Way[
       : null,
   );
   return out.sort((a, b) => a.rank - b.rank);
+}
+
+/** Yolun köşelerini yuvarlatır: çizgi kırılmaz, şerit akar. Uçlar yerinde kalır. */
+export function rounded(points: number[]): number[] {
+  if (points.length < 6) return points;
+  const out = points.slice(0, 2);
+  for (let i = 2; i < points.length - 2; i += 2) {
+    const [ax, ay, x, y, bx, by] = points.slice(i - 2, i + 4);
+    const [p, q] = [Math.hypot(ax - x, ay - y), Math.hypot(bx - x, by - y)];
+    const turn = Math.abs(Math.atan2((x - ax) * (by - y) - (y - ay) * (bx - x), (x - ax) * (bx - x) + (y - ay) * (by - y)));
+    if (p < 0.2 || q < 0.2) continue;
+    if (turn < 0.07) {
+      out.push(x, y);
+      continue;
+    }
+    // Eğri köşeden en çok 0,9 metre ayrılır; kavşak ve bina hesabı bozulmaz.
+    const cut = Math.min(p * 0.48, q * 0.48, 1.8 / Math.sin(turn / 2), 14);
+    const [sx, sy, ex, ey] = [x + ((ax - x) / p) * cut, y + ((ay - y) / p) * cut, x + ((bx - x) / q) * cut, y + ((by - y) / q) * cut];
+    const n = Math.max(2, Math.min(7, Math.ceil(turn / 0.16)));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      out.push((1 - t) ** 2 * sx + 2 * t * (1 - t) * x + t * t * ex, (1 - t) ** 2 * sy + 2 * t * (1 - t) * y + t * t * ey);
+    }
+  }
+  out.push(...points.slice(-2));
+  return out;
 }
 
 /** Köprüdeki yol on metrede bir köşe alır ki rampanın eğrisini izlesin. */
@@ -628,6 +660,7 @@ function shopSigns(tile: VectorTile, size: number, walls: number[], wallGrid: Gr
 export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: number): GroundTile {
   // --- Yollar önce: binalar yola göre yerini bilir
   const ways = job.detail ? waysOf(tile, job, corner, size) : [];
+  for (const w of ways) if (w.deck < 0 && w.rank > 0) w.points = rounded(w.points);
   const all = [...houses(tile, job, corner, size, true)];
   if (job.detail) fitRoads(ways, all, size);
   const roads = ways.filter((w) => w.rank > 0);
@@ -732,7 +765,7 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
     caps(w, under, w.half + w.walk, FACE.walk);
   });
   ways.forEach((w, k) => {
-    if (w.rank > 1 && w.deck < 0) caps(w, over, w.half, FACE.plain);
+    if (w.rank > 1 && w.deck < 0) caps(w, over, w.half, w.face === FACE.cobble ? FACE.cobble : FACE.plain);
     strips.ribbon(over, w, w.half, w.face, () => 0, onGround(k));
   });
   for (const [x, y, r] of discs) strips.disc(over, x, y, r, r, FACE.plain, 18);
@@ -804,7 +837,7 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
     if (free) look(roadGrid, x, y, (i) => (free &&= segmentLine[i] === self || foot(segments, i, x, y)[0] > lines[segmentLine[i]].half + road));
     return free;
   };
-  const [lamps, parked, planted] = [[], [], []] as number[][];
+  const [lamps, parked, planted, props, signals] = [[], [], [], [], []] as number[][];
   roads.forEach((w, k) => {
     const place = (gap: number, from: number, visit: (x: number, y: number, a: number, n: number, z: number) => void) => {
       let left = from;
@@ -827,6 +860,57 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
         if (z > 0.4 || clear(...p, k, 0.8, 0.5)) lamps.push(...p, z, a + (s < 0 ? Math.PI / 2 : -Math.PI / 2));
       });
     if (w.deck >= 0) return;
+    if (w.rank < 7 && w.kind !== "busway") {
+      const long = lines[k].length;
+      const put = (p: P, a: number, kind: number, wall = 0.5) => clear(...p, k, wall, 0.45) && props.push(...p, a, kind);
+      /** Yolun başından `s` metre ötesi. */
+      const spot = (s: number): [number, number, number] => {
+        let left = s;
+        for (let i = 2; i < w.points.length; i += 2) {
+          const [ax, ay, bx, by] = w.points.slice(i - 2, i + 2);
+          const l = Math.hypot(bx - ax, by - ay);
+          if (left <= l || i === w.points.length - 2) return [ax + ((bx - ax) * left) / l, ay + ((by - ay) * left) / l, Math.atan2(by - ay, bx - ax)];
+          left -= l;
+        }
+        return [w.points[0], w.points[1], 0];
+      };
+      // Kavşak ağzı: geniş yolda ışık, ara caddede yaya geçidi levhası. Levha gelen sürücüye bakar.
+      for (const end of [0, 1] as const) {
+        if (w.room[end] < 0 || (w.oneway && !end) || long < Math.max(0, w.room[0]) + Math.max(0, w.room[1]) + 26) continue;
+        const [x, y, a] = spot(end ? long - w.room[1] - 5.2 : w.room[0] + 5.2);
+        const s = end ? -1 : 1;
+        const face = end ? a + Math.PI : a;
+        const p = beside(x, y, a, s * (w.half + 0.55));
+        if (w.rank >= 4) {
+          if (put(p, face, PROP.light)) signals.push(k * 2 + end, w.room[end]);
+        } else if (w.half > 3) put(p, face, PROP.cross);
+      }
+      if (w.rank === 2 && w.walk && long > 40) {
+        // Dar sokağın başında dubalar: araba kaldırıma çıkmasın.
+        for (const end of [0, 1]) for (const s of [1, -1]) if (!w.cut[end] && hash(w.points[0] + end, w.points[1] + s) < 0.6)
+          for (let n = 0; n < 5; n++) {
+            const [x, y, a] = spot(end ? long - 9 - n * 1.7 : 9 + n * 1.7);
+            put(beside(x, y, a, s * (w.half + 0.32)), a, PROP.bollard, 0.35);
+          }
+      }
+      if (w.rank >= 3 && long > 90) {
+        for (const s of w.oneway ? [-1] : [-1, 1]) {
+          const [x, y, a] = spot(s < 0 ? 34 : long - 34);
+          put(beside(x, y, a, s * (w.half + 0.55)), s < 0 ? a + Math.PI : a, w.rank === 3 ? PROP.thirty : w.rank > 5 ? PROP.seventy : PROP.fifty);
+        }
+      }
+      if (w.walk)
+        place(13, 21, (x, y, a) => {
+          for (const s of [-1, 1]) {
+            const roll = hash(x * 0.77 + s * 3.1, y * 1.31);
+            const kind = roll < 0.09 ? PROP.bin : roll < 0.15 ? PROP.nopark : roll < 0.185 ? PROP.box : roll < 0.225 ? PROP.cat : roll < 0.27 && w.walk > 2.4 ? PROP.bench : roll < 0.31 && w.walk > 2 ? PROP.planter : -1;
+            if (kind < 0) continue;
+            // Levha yol kenarında, bank ve pano duvar dibinde durur.
+            const out = kind === PROP.nopark || kind === PROP.bin ? 0.5 : Math.max(0.7, w.walk - 0.55);
+            put(beside(x, y, a, s * (w.half + out)), kind === PROP.nopark ? (s < 0 ? a + Math.PI : a) : a + (s < 0 ? Math.PI / 2 : -Math.PI / 2), kind, kind === PROP.box || kind === PROP.bench ? 0.3 : 0.45);
+          }
+        });
+    }
     if (w.rank >= 3 && w.rank < 7 && w.walk)
       place(17, 9, (x, y, a) => {
         for (const s of w.oneway ? [-1] : [-1, 1]) {
@@ -916,6 +1000,8 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
     lines,
     trees: new Float32Array(upright),
     lamps: new Float32Array(lamps),
+    props: new Float32Array(props),
+    signals: new Float32Array(signals),
     parked: new Float32Array(parked),
     posts: new Float32Array(posts),
     postGrid: makeGrid(posts, size, () => 3),

@@ -308,6 +308,52 @@
   text-shadow: 0 1px 6px #000000b3;
 }
 
+.drive-credits {
+  position: relative;
+  font-size: 14px;
+  text-align: center;
+}
+.drive-credits summary {
+  padding: 6px 12px;
+  list-style: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-shadow: 0 1px 6px #000000b3;
+}
+.drive-credits summary::-webkit-details-marker {
+  display: none;
+}
+.drive-credits ul {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 3;
+  width: min(420px, calc(100vw - 24px));
+  max-height: 56vh;
+  overflow-y: auto;
+  padding: 10px 18px 14px;
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: 0 18px 50px #00000066;
+  touch-action: pan-y;
+}
+.drive-credits li {
+  padding: 7px 0;
+}
+.drive-credits a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.drive-credits small,
+.drive-credits .note {
+  display: block;
+  color: var(--soft);
+}
+
 /* --- Göstergeler --- */
 .drive-top {
   position: absolute;
@@ -315,8 +361,11 @@
   left: 50%;
   translate: -50% 0;
   display: grid;
+  grid-template-columns: minmax(0, 100%);
+  justify-content: center;
   justify-items: center;
   gap: 8px;
+  width: max-content;
   max-width: calc(100vw - 420px);
 }
 /* Sokak tabelası: mavi emaye, beyaz çerçeve */
@@ -366,6 +415,7 @@
   font: 500 15px var(--sans);
 }
 .drive-goal i {
+  flex: none;
   display: grid;
   width: 22px;
   height: 22px;
@@ -387,6 +437,9 @@
 }
 .drive-guide {
   display: grid;
+  /* Uzun ad kısalır, düğmelerin altına girmez. */
+  grid-template-columns: minmax(0, 100%);
+  justify-content: center;
   justify-items: center;
   gap: 6px;
   max-width: 100%;
@@ -477,20 +530,86 @@
   font: 500 14px var(--sans);
   font-variant-numeric: tabular-nums;
 }
-.drive-duty li {
+.drive-duty ul li {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.drive-duty li[data-low] {
+.drive-duty ul li[data-low] {
   color: #ff9c8f;
 }
-.drive-duty[data-close] li[data-low] {
+.drive-duty[data-close] ul li[data-low] {
   color: #9c1d10;
 }
-.drive .drive-duty li .icon {
+.drive .drive-duty ul .icon {
   width: 16px;
   height: 16px;
+}
+
+/* Araç içi hat çizgisi: geçilen, sıradaki ve sonraki durak */
+.drive-duty ol {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px 0 0;
+}
+.drive-duty ol li {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+  font: 500 13px/1.2 var(--sans);
+  opacity: 0.7;
+}
+.drive-duty ol li[data-now] {
+  opacity: 1;
+  font-weight: 600;
+}
+.drive-duty ol li::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 100%;
+  height: 4px;
+  background: #ffffff40;
+}
+.drive-duty ol li:last-child::before {
+  display: none;
+}
+.drive-duty ol u {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 100%;
+  height: 4px;
+  background: currentColor;
+  transform-origin: left;
+}
+.drive-duty ol i {
+  position: relative;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+  background: #ffffff;
+}
+.drive-duty ol [data-now] i {
+  outline: 2px solid #ffffff;
+}
+.drive-duty ol [data-past] i {
+  background: var(--line);
+}
+.drive-duty ol span {
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drive-duty[data-close] ol li::before {
+  background: #1d130033;
 }
 
 /* --- Sefer karnesi --- */
@@ -742,70 +861,184 @@
   animation: drive-rise 0.3s ease both;
 }
 
-/* --- Hedef listesi --- */
-.drive-goals {
+/* --- Nereye gidiyorsun? --- */
+.drive-ask {
   position: absolute;
-  top: var(--edge-t);
+  top: calc(var(--edge-t) + 58px);
   left: 50%;
   translate: -50% 0;
   z-index: 2;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  width: min(400px, calc(100vw - 24px));
-  max-height: calc(100% - var(--edge-t) - var(--edge-b));
-  border-radius: 18px;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100% - var(--edge-t) - var(--edge-b) - 58px);
+  padding: 20px 16px 8px;
+  border-radius: 22px;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-  animation: drive-rise 0.25s ease both;
+  box-shadow: 0 18px 50px #00000066;
+  animation: drive-rise 0.4s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
-.drive-goals header {
+.drive-ask h2 {
+  padding: 0 4px;
+  font: 600 28px/1.1 var(--narrow);
+}
+.drive-ask label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 8px 6px 18px;
+  gap: 10px;
+  height: 54px;
+  padding: 0 14px;
+  border-radius: 14px;
+  background: var(--sunken);
 }
-.drive-goals h2 {
-  font: 600 19px var(--sans);
+.drive-ask label:focus-within {
+  box-shadow: inset 0 0 0 2px #ffc20e;
 }
-.drive-goals header button {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
+.drive-ask input {
+  width: 100%;
+  height: 100%;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  /* 16 pikselin altında iPhone sayfayı büyütür. */
+  font: 500 18px var(--sans);
+  user-select: text;
+  -webkit-user-select: text;
 }
-.drive-goals ul {
+.drive-ask input::-webkit-search-cancel-button {
+  display: none;
+}
+.drive-ask ul {
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
 }
-.drive-goals li button {
-  display: flex;
+.drive-ask li button {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
-  min-height: 54px;
-  padding: 7px 18px;
-  border-top: 1px solid var(--line);
+  min-height: 52px;
+  padding: 5px 6px;
+  border-radius: 12px;
   text-align: left;
+  font: 500 17px/1.25 var(--sans);
 }
-.drive-goals li small {
+.drive-ask li button > :first-child {
+  justify-self: center;
+}
+.drive-ask .miniature {
+  position: relative;
+  width: 40px;
+  height: 40px;
+}
+.drive-ask li small {
   display: block;
+  color: var(--soft);
+  font-weight: 400;
 }
-.drive-goals li b {
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.drive-ask .none {
+  padding: 12px 6px;
+  color: var(--soft);
 }
-.drive-goals :is(li button:hover, li [aria-current]) {
-  background: var(--sunken);
+@media (hover: hover) {
+  .drive-ask li button:hover {
+    background: var(--sunken);
+  }
 }
-.drive-free {
-  height: 52px;
-  border-top: 1px solid var(--line);
-  font-weight: 600;
+.drive-ask-other {
+  height: 48px;
+  color: var(--soft);
+  font: 500 16px var(--sans);
+}
+/* Yer söylendi: yolun çizgisi çizilir, ucuna işaret iner. */
+.drive-ask[data-set] {
+  grid-template-rows: auto;
+  justify-items: center;
+  width: min(340px, calc(100vw - 24px));
+  gap: 14px;
+  text-align: center;
+}
+.drive-sketch {
+  width: 100%;
+  height: min(190px, 26vh);
+}
+.drive-sketch svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.drive-sketch path:not([data-pin]) {
+  stroke: #17599e;
+  stroke-width: 6.4;
+  stroke-dasharray: 1;
+  animation: drive-draw 0.9s ease-out both;
+}
+.drive-sketch path[data-top] {
+  stroke: #2f9bff;
+  stroke-width: 4;
+}
+.drive-sketch circle {
+  fill: #ffffff;
+  stroke: #17599e;
+  stroke-width: 2.4;
+}
+.drive-sketch [data-pin] {
+  fill: #e0263a;
+  stroke: #ffffff;
+  stroke-width: 1.4;
+  animation: drive-pin 0.45s 0.75s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.drive-sketch[data-wait] {
+  display: grid;
+  place-items: center;
+}
+.drive-sketch[data-wait]::after {
+  content: "";
+  width: 34px;
+  height: 34px;
+  border: 4px solid var(--line);
+  border-top-color: #2f9bff;
+  border-radius: 50%;
+  animation: drive-wheel 0.8s linear infinite;
+}
+@keyframes drive-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes drive-pin {
+  from {
+    opacity: 0;
+    transform: translateY(-34px);
+  }
+}
+.drive-ask[data-set] p {
+  display: grid;
+  gap: 2px;
+}
+.drive-ask[data-set] b {
+  font: 600 24px/1.15 var(--narrow);
+}
+.drive-ask[data-set] span {
+  color: var(--soft);
+  font: 500 17px var(--sans);
+}
+.drive-ask[data-set] .drive-go {
+  width: 100%;
+}
+/* Sorarken göstergeler çekilir, yalnız araba ve soru kalır. */
+.drive[data-asking] :is(.drive-top, .drive-chart, .drive-speed, .drive-tools) {
+  visibility: hidden;
 }
 
 /* --- Dokunmatik --- */
@@ -936,6 +1169,10 @@
   .drive[data-touch] .drive-chart {
     top: calc(var(--edge-t) + 112px);
   }
+  /* Dönüş tarifi açıkken haritacık ve hız onun altına iner. */
+  .drive[data-touch]:has(.drive-guide) .drive-chart {
+    top: calc(var(--edge-t) + 206px);
+  }
   /* Dik telefonda haritacığın altında */
   .drive[data-touch] .drive-speed.led {
     top: calc(var(--edge-t) + 244px);
@@ -968,14 +1205,19 @@
     flex-direction: row;
   }
   .drive[data-duty][data-touch] .drive-chart {
-    top: calc(var(--edge-t) + 156px);
+    top: calc(var(--edge-t) + 192px);
   }
   .drive[data-duty][data-touch] .drive-speed.led {
-    top: calc(var(--edge-t) + 288px);
+    top: calc(var(--edge-t) + 324px);
   }
   .drive-steer i {
     width: 118px;
     height: 118px;
+  }
+}
+@media (max-width: 620px) {
+  .drive[data-touch]:has(.drive-guide) .drive-speed.led {
+    top: calc(var(--edge-t) + 338px);
   }
 }
 @media (max-width: 389px) {
@@ -999,7 +1241,8 @@
   .drive-sign,
   .drive-start,
   .drive-note,
-  .drive-goals {
+  .drive-ask,
+  .drive-sketch * {
     animation: none;
   }
 }

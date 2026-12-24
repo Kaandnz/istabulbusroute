@@ -57,7 +57,7 @@ interface Suggestion {
 }
 
 const isStop = (mark: Suggestion["mark"]): mark is StopInfo["kind"] => ["bus", "rail", "ferry", "minibus"].includes(mark);
-const Mark = ({ s }: { s: Suggestion }) =>
+export const Mark = ({ s }: { s: Suggestion }) =>
   s.mark === "line" ? (
     <Badge id={s.key} />
   ) : s.mark === "sight" ? (

@@ -1,25 +1,42 @@
-/** Sürülen aracın bütün sesi: motor, lastik, ray, su, korna, kapı, marş. Ses dosyası yoktur, hepsi burada üretilir. */
+/** Sürülen aracın bütün sesi: gerçek motor, korna, kapı ve düdük kayıtları; lastik, rüzgâr ve su hışırtısı. */
 import { context } from "../alive/sound";
-import { blend, engineLoop, type Voice, VOICES, type VoiceId } from "./engine";
+import { carOf } from "./garage";
+import { blend, CATCH, type EngineVoice, ENGINES, pitchOf, SHOTS, type VoiceId } from "./records";
 
-/** Korna: notalar (Hz), dalga ve uzunluk. */
-const HORNS: Record<VoiceId, { notes: number[]; wave: OscillatorType; long: number; breath?: number }> = {
-  taksi: { notes: [420, 526], wave: "square", long: 0.34 },
-  charger: { notes: [311, 392, 466], wave: "sawtooth", long: 0.62 },
-  mustang: { notes: [349, 440], wave: "sawtooth", long: 0.5 },
-  sahin: { notes: [523, 659, 784], wave: "square", long: 0.7, breath: 0.12 },
-  accord: { notes: [392, 494], wave: "square", long: 0.36 },
-  broadway: { notes: [466], wave: "square", long: 0.3 },
-  tesla: { notes: [440, 554], wave: "triangle", long: 0.42 },
-  minibus: { notes: [370, 466], wave: "square", long: 0.5 },
-  dolmus: { notes: [370, 440], wave: "square", long: 0.28 },
-  otobus: { notes: [185, 233, 311], wave: "sawtooth", long: 0.75, breath: 0.16 },
-  metrobus: { notes: [196, 247, 330], wave: "sawtooth", long: 0.75, breath: 0.16 },
-  tren: { notes: [330, 415], wave: "sawtooth", long: 0.9, breath: 0.1 },
-  tramvay: { notes: [940, 2594], wave: "sine", long: 0.9 },
-  vapur: { notes: [116.5, 146.8, 174.6], wave: "sawtooth", long: 1.9, breath: 0.2 },
-  teleferik: { notes: [660], wave: "sine", long: 0.5 },
-};
+const FILES = import.meta.glob<string>("./ses/*.m4a", { eager: true, query: "?url", import: "default" });
+/** İnen dosyalar; araç seçilirken istenir, direksiyona geçince hazırdır. */
+const bytes = new Map<string, Promise<ArrayBuffer | null>>();
+function fetched(name: string): Promise<ArrayBuffer | null> {
+  let known = bytes.get(name);
+  if (!known) {
+    known = fetch(FILES[`./ses/${name}.m4a`]).then((r) => (r.ok ? r.arrayBuffer() : null), () => null);
+    bytes.set(name, known);
+    // İnternet gelince yeniden denensin.
+    void known.then((b) => b || bytes.delete(name));
+  }
+  return known;
+}
+export function prepare(id: VoiceId) {
+  void fetched("ortak");
+  const engine = ENGINES[id];
+  if (engine) void fetched(engine.file);
+}
+const shelf = new Map<string, AudioBuffer>();
+async function opened(audio: AudioContext, name: string): Promise<AudioBuffer | null> {
+  const known = shelf.get(name);
+  if (known) return known;
+  const data = await fetched(name);
+  // Çözülen veri elden çıkar; asıl kopya saklanır.
+  const buffer = data && (await audio.decodeAudioData(data.slice(0)).catch(() => null));
+  if (buffer) shelf.set(name, buffer);
+  return buffer;
+}
+
+/** Korna: hangi kayıt, hangi perdede. */
+const HORNS: Partial<Record<VoiceId, ["korna" | "otokorna" | "duduk", number]>> = {
+  taksi: ["korna", 1], charger: ["korna", 0.8], mustang: ["korna", 0.88], sahin: ["korna", 1.1], accord: ["korna", 1.04], broadway: ["korna", 1.18], tesla: ["korna", 0.96],
+  minibus: ["korna", 0.9], dolmus: ["korna", 1.06], otobus: ["otokorna", 1], metrobus: ["otokorna", 0.94], tren: ["otokorna", 1.16], vapur: ["duduk", 1],
+}; // prettier-ignore
 const RAIL = new Set<VoiceId>(["tren", "tramvay", "teleferik"]);
 
 export interface Hearing {
@@ -37,24 +54,6 @@ interface Layer {
   source: AudioBufferSourceNode;
 }
 
-/** Üretilen döngüler; aynı arabaya dönünce yeniden hesaplanmaz. */
-const shelf = new Map<VoiceId, { load: AudioBuffer[]; coast: AudioBuffer[] }>();
-function loops(audio: AudioContext, id: VoiceId, v: Voice) {
-  const known = shelf.get(id);
-  if (known) return known;
-  const rate = Math.min(audio.sampleRate, 32000);
-  const make = (load: boolean) =>
-    v.rpms.map((rpm) => {
-      const data = engineLoop(v, rpm, load, rate);
-      const buffer = audio.createBuffer(1, data.length, rate);
-      buffer.getChannelData(0).set(data);
-      return buffer;
-    });
-  const made = { load: make(true), coast: make(false) };
-  shelf.set(id, made);
-  return made;
-}
-
 export class CarSound {
   private audio = context();
   private out: GainNode;
@@ -65,8 +64,10 @@ export class CarSound {
   private steady: AudioScheduledSourceNode[] = [];
 
   private id: VoiceId = "taksi";
-  private voice: Voice | null = null;
-  private motor: { gain: GainNode; filter: BiquadFilterNode; load: Layer[]; coast: Layer[] } | null = null;
+  private voice: EngineVoice | null = null;
+  private motor: { gain: GainNode; filter: BiquadFilterNode; layers: Layer[]; revs: [idle: number, red: number] } | null = null;
+  /** Rayda giden aracın gerçek yürüyüş sesi. */
+  private roll: { gain: GainNode; source: AudioBufferSourceNode } | null = null;
   /** Elektrik motoru ve tren invertörü. */
   private whine: { tones: OscillatorNode[]; parts: GainNode[]; gain: GainNode } | null = null;
   private awake = 0;
@@ -115,27 +116,12 @@ export class CarSound {
     const { audio } = this;
     this.quit();
     this.id = id;
-    this.voice = VOICES[id] ?? null;
+    this.voice = ENGINES[id] ?? null;
     this.awake = 0;
+    void opened(audio, "ortak").then((buffer) => buffer && this.id === id && this.rolling(buffer));
     if (this.voice) {
-      const { load, coast } = loops(audio, id, this.voice);
-      const gain = audio.createGain();
-      gain.gain.value = 0;
-      const filter = audio.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = 900;
-      filter.connect(gain).connect(this.out);
-      const layer = (buffer: AudioBuffer): Layer => {
-        const source = audio.createBufferSource();
-        source.buffer = buffer;
-        source.loop = true;
-        const part = audio.createGain();
-        part.gain.value = 0;
-        source.connect(part).connect(filter);
-        source.start(0, Math.random() * buffer.duration);
-        return { gain: part, source };
-      };
-      this.motor = { gain, filter, load: load.map(layer), coast: coast.map(layer) };
+      const { voice } = this;
+      void opened(audio, voice.file).then((buffer) => buffer && this.id === id && this.voice === voice && !this.motor && this.build(voice, buffer));
     } else {
       const gain = audio.createGain();
       gain.gain.value = 0;
@@ -153,12 +139,68 @@ export class CarSound {
       this.whine = { tones: parts.map((p) => p.tone), parts: parts.map((p) => p.part), gain };
     }
   }
+  private build(voice: EngineVoice, buffer: AudioBuffer) {
+    const { audio, id } = this;
+    const gain = audio.createGain();
+    gain.gain.value = 0;
+    const filter = audio.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.Q.value = 0.3;
+    filter.frequency.value = voice.dull;
+    const body = audio.createBiquadFilter();
+    body.type = "lowshelf";
+    body.frequency.value = 130;
+    body.gain.value = voice.low;
+    filter.connect(body).connect(gain).connect(this.out);
+    const layers = voice.loops.map(([, at, long]): Layer => {
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      // Döngünün başında ve sonunda onda bir saniye pay vardır; kod çözücü kaydırsa da dikiş duyulmaz.
+      [source.loopStart, source.loopEnd] = [at, at + long];
+      const part = audio.createGain();
+      part.gain.value = 0;
+      source.connect(part).connect(filter);
+      source.start(0, at + Math.random() * long);
+      return { gain: part, source };
+    });
+    const { idle, red } = id === "vapur" ? { idle: 150, red: 420 } : carOf(id as Parameters<typeof carOf>[0]).engine;
+    this.motor = { gain, filter, layers, revs: [idle, red] };
+  }
+  private rolling(buffer: AudioBuffer) {
+    if (this.roll || (this.id !== "tren" && this.id !== "tramvay")) return;
+    const [at, long] = SHOTS[this.id === "tren" ? "metro" : "tramvay"];
+    const source = this.audio.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    [source.loopStart, source.loopEnd] = [at, at + long];
+    const gain = this.audio.createGain();
+    gain.gain.value = 0;
+    source.connect(gain).connect(this.out);
+    source.start(0, at + Math.random() * long);
+    this.roll = { gain, source };
+  }
+  /** Kısa kaydı bir kez çalar; dosya daha inmediyse ses çıkmaz. */
+  private play(what: keyof typeof SHOTS, loud: number, rate = 1, at = this.audio.currentTime, fade = 0): boolean {
+    const buffer = shelf.get("ortak");
+    if (!buffer) return false;
+    const [from, long] = SHOTS[what];
+    const source = this.audio.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = rate;
+    const gain = this.audio.createGain();
+    gain.gain.setValueAtTime(loud, at);
+    if (fade) gain.gain.setTargetAtTime(0, at + fade, 0.18);
+    source.connect(gain).connect(this.out);
+    source.start(at, from, long);
+    return true;
+  }
   private quit() {
     const at = this.audio.currentTime;
     if (this.motor) {
-      const { gain, load, coast } = this.motor;
+      const { gain, layers } = this.motor;
       gain.gain.setTargetAtTime(0, at, 0.04);
-      for (const l of [...load, ...coast]) l.source.stop(at + 0.3);
+      for (const l of layers) l.source.stop(at + 0.3);
       setTimeout(() => gain.disconnect(), 400);
     }
     if (this.whine) {
@@ -167,42 +209,26 @@ export class CarSound {
       for (const t of tones) t.stop(at + 0.3);
       setTimeout(() => gain.disconnect(), 400);
     }
-    this.motor = this.whine = null;
+    if (this.roll) {
+      this.roll.gain.gain.setTargetAtTime(0, at, 0.04);
+      this.roll.source.stop(at + 0.3);
+    }
+    this.motor = this.whine = this.roll = null;
   }
 
   /** Kontağı çevirir. @returns motorun tutuştuğu an, saniye sonra */
   start(): number {
     const at = this.audio.currentTime + 0.05;
-    const long = this.voice?.crank ?? 0;
     this.out.gain.setTargetAtTime(0.55, at, 0.02);
-    if (!long) {
-      // Elektriklide marş yoktur: iki yumuşak nota "hazır" der.
-      if (this.id === "tesla") [659, 988].forEach((f, i) => this.note(f, at + i * 0.14, 0.32, 0.1, "sine"));
+    if (!this.voice || this.id === "vapur") {
       this.awake = this.audio.currentTime + 0.1;
       return 0.1;
     }
-    // Marş motoru: kompresyona takıla takıla döner
-    const beat = this.id === "broadway" ? 0.15 : this.id === "charger" || this.id === "otobus" ? 0.17 : 0.125;
-    for (let t = 0; t < long; t += beat) {
-      const wobble = 1 + 0.06 * Math.sin(t * 9);
-      const tone = this.audio.createOscillator();
-      tone.type = "sawtooth";
-      tone.frequency.setValueAtTime(128 * wobble, at + t);
-      tone.frequency.linearRampToValueAtTime(82 * wobble, at + t + beat * 0.8);
-      const gain = this.audio.createGain();
-      gain.gain.setValueAtTime(0.001, at + t);
-      gain.gain.linearRampToValueAtTime(0.13, at + t + beat * 0.3);
-      gain.gain.linearRampToValueAtTime(0.02, at + t + beat * 0.95);
-      const filter = this.audio.createBiquadFilter();
-      filter.type = "bandpass";
-      filter.frequency.value = 460;
-      filter.Q.value = 0.7;
-      tone.connect(filter).connect(gain).connect(this.out);
-      tone.start(at + t);
-      tone.stop(at + t + beat);
-    }
+    // Gerçek marş: motor tutuşunca kendi sesi alttan girer. Kayıt daha inmediyse gelince çalınır.
+    const { crank } = this.voice;
+    const long = CATCH / crank;
+    if (!this.play("mars", 0.8, crank, at, long + 0.12)) void opened(this.audio, "ortak").then(() => this.audio.currentTime < at + 1.2 && this.play("mars", 0.8, crank, undefined, long + 0.12));
     this.awake = at + long;
-    if (this.voice!.pops > 0.5) this.burst(at + long + 0.05, 0.5);
     return long;
   }
 
@@ -239,7 +265,6 @@ export class CarSound {
   /** Egzoz patlaması. */
   private burst(at: number, loud: number) {
     this.puff(at, 0.09, 0.5 * loud, 900, 160, "lowpass");
-    this.note(74, at, 0.09, 0.3 * loud, "triangle");
   }
 
   update(h: Hearing) {
@@ -248,22 +273,25 @@ export class CarSound {
     this.out.gain.setTargetAtTime(h.on ? 0.55 : 0, at, 0.1);
     const lit = at >= this.awake && this.awake > 0;
     if (this.motor && voice) {
-      const near = blend(voice.rpms, Math.max(h.rpm, voice.rpms[0] * 0.9));
+      const [idle, red] = this.motor.revs;
+      const u = Math.max(0, (h.rpm - idle) / (red - idle));
       const push = Math.min(1, h.load);
-      near.forEach(({ gain, speed }, i) => {
-        for (const [layer, share] of [[this.motor!.load[i], Math.sin((push * Math.PI) / 2)], [this.motor!.coast[i], Math.cos((push * Math.PI) / 2)]] as const) {
-          layer.source.playbackRate.setTargetAtTime(speed, at, 0.02);
-          layer.gain.gain.setTargetAtTime(gain * share, at, 0.03);
-        }
+      // Rölanti hiç tam sabit durmaz.
+      const waver = 1 + (Math.sin(at * 5.1) + Math.sin(at * 8.7 + 1)) * 0.004 * (1 - Math.min(1, u * 3));
+      blend(voice, pitchOf(voice, u) * waver).forEach(({ gain, speed }, i) => {
+        const layer = this.motor!.layers[i];
+        layer.source.playbackRate.setTargetAtTime(speed, at, 0.03);
+        layer.gain.gain.setTargetAtTime(gain, at, 0.04);
       });
-      const turn = Math.min(1.1, h.rpm / voice.rpms[voice.rpms.length - 1]);
-      this.motor.filter.frequency.setTargetAtTime(700 + push * 2600 + turn * 3800, at, 0.05);
-      this.motor.gain.gain.setTargetAtTime(lit ? voice.loud * (0.26 + push * 0.24 + turn * 0.16) : 0, at, 0.04);
+      const turn = Math.min(1.1, u);
+      // Gazdayken egzoz açılır, gaz kesilince boğulur.
+      this.motor.filter.frequency.setTargetAtTime(voice.dull * (1 + turn * 1.6) + push * (this.id === "vapur" ? 240 : 6500), at, push > 0.4 ? 0.05 : 0.12);
+      this.motor.gain.gain.setTargetAtTime(lit ? voice.loud * (0.42 + push * 0.42 + turn * 0.22) : 0, at, lit && at < this.awake + 0.5 ? 0.16 : 0.06);
       // Vites değişince ince bir "tık"; gaz kesilince Şahin'in egzozu patlar.
-      if (h.gear > 0 && this.gear > 0 && h.gear !== this.gear && voice.knock < 0.4) this.puff(at, 0.05, 0.1, 1900, 900);
+      if (h.gear > 0 && this.gear > 0 && h.gear !== this.gear ) this.puff(at, 0.05, 0.05, 1500, 700);
       if (voice.pops && lit) {
         const lifted = this.fed > 0.6 && h.load < 0.25;
-        if (lifted && turn > 0.5) for (let i = 0; i < 1 + voice.pops * 0.5; i++) if (Math.random() < 0.75) this.burst(at + 0.05 + i * (0.05 + Math.random() * 0.09), 0.35 + Math.random() * 0.5);
+        if (lifted && turn > 0.5) for (let i = 0; i < 1 + voice.pops; i++) if (Math.random() < 0.5) this.burst(at + 0.05 + i * (0.05 + Math.random() * 0.09), 0.35 + Math.random() * 0.5);
         if (h.load < 0.15 && turn > 0.55 && Math.random() < voice.pops / 60) this.burst(at, 0.25 + Math.random() * 0.35);
       }
       // Havalı fren: ağır araç dururken tıslar.
@@ -278,7 +306,9 @@ export class CarSound {
     const share = Math.min(1, h.speed / 45);
     if (RAIL.has(this.id)) {
       this.road.filter.frequency.setTargetAtTime(170 + share * 900, at, 0.1);
-      this.road.gain.gain.setTargetAtTime(Math.min(0.3, share * 0.42), at, 0.1);
+      this.road.gain.gain.setTargetAtTime(Math.min(0.3, share * 0.42) * (this.roll ? 0.3 : 1), at, 0.1);
+      this.roll?.source.playbackRate.setTargetAtTime(0.78 + share * 0.5, at, 0.2);
+      this.roll?.gain.gain.setTargetAtTime(Math.min(1, share * 9) * (0.8 + share * 0.6), at, 0.15);
       // Ray ekleri: her on sekiz metrede "tak tak"
       this.joints += h.speed / 60;
       if (this.joints > 18 && this.id !== "teleferik") {
@@ -293,7 +323,7 @@ export class CarSound {
       this.skid.gain.gain.setTargetAtTime(0, at, 0.05);
     } else {
       this.road.filter.frequency.setTargetAtTime(h.paved ? 260 + share * 900 : 210, at, 0.1);
-      this.road.gain.gain.setTargetAtTime(Math.min(0.24, share * (h.paved ? (this.id === "tesla" ? 0.3 : 0.18) : 0.5)), at, 0.1);
+      this.road.gain.gain.setTargetAtTime(Math.min(0.24, share * (h.paved ? (this.id === "tesla" ? 0.5 : 0.24) : 0.5)), at, 0.1);
       this.skid.gain.gain.setTargetAtTime(h.paved ? h.slip * 0.22 : 0, at, 0.04);
       this.skid.filter.frequency.setTargetAtTime(1050 + h.slip * 520 + Math.min(300, h.speed * 9), at, 0.05);
     }
@@ -309,7 +339,7 @@ export class CarSound {
       const turns = h.rpm / 60;
       const force = Math.min(1, h.load + (h.load < 0.1 && v > 4 ? 0.45 : 0));
       const set = [turns * 4 + 90, turns * 8 + 40, 130 + v * 6];
-      const loud = [0.05 + force * 0.09, 0.012 + force * 0.05, v < 9 ? 0.06 : 0.015];
+      const loud = [0.018 + force * 0.04, 0.004 + force * 0.018, v < 9 ? 0.03 : 0.006];
       tones.forEach((t, i) => t.frequency.setTargetAtTime(Math.min(9000, set[i]), at, 0.03));
       parts.forEach((p, i) => p.gain.setTargetAtTime(loud[i], at, 0.05));
       gain.gain.setTargetAtTime(lit ? (v < 0.2 && h.load < 0.05 ? 0.25 : 1) : 0, at, 0.08);
@@ -321,7 +351,7 @@ export class CarSound {
     const step = v < 2.4 ? 420 : v < 5 ? 220 + v * 62 : v < 10 ? 160 + v * 44 : 90 + v * 30;
     const set = cable ? [92, 184, 46] : [step, step * 2.01, 70 + v * 11];
     tones.forEach((t, i) => t.frequency.setTargetAtTime(set[i], at, 0.035));
-    parts.forEach((p, i) => p.gain.setTargetAtTime([0.13, cable ? 0.02 : 0.026, 0.07][i] * (this.id === "tramvay" ? 0.75 : 1), at, 0.06));
+    parts.forEach((p, i) => p.gain.setTargetAtTime([0.13, cable ? 0.02 : 0.026, 0.07][i] * (cable ? 0.6 : this.id === "tramvay" ? 0.16 : 0.34), at, 0.06));
     gain.gain.setTargetAtTime(lit ? (v < 0.15 && work < 0.05 ? 0.12 : 0.16 + work * 0.8) : 0, at, 0.08);
   }
 
@@ -332,51 +362,28 @@ export class CarSound {
   }
 
   horn() {
-    const { notes, wave, long, breath } = HORNS[this.id];
     const at = this.audio.currentTime;
-    if (this.id === "tramvay") {
-      // Çan: iki vuruş
-      for (const d of [0, 0.32]) notes.forEach((f, i) => this.note(f, at + d, i ? 0.5 : 0.95, i ? 0.07 : 0.16, "sine"));
-      return;
-    }
-    const gain = this.audio.createGain();
-    const rise = this.id === "vapur" ? 0.25 : 0.02;
-    gain.gain.setValueAtTime(0, at);
-    gain.gain.linearRampToValueAtTime(this.id === "vapur" ? 0.34 : 0.2, at + rise);
-    gain.gain.setValueAtTime(this.id === "vapur" ? 0.34 : 0.2, at + long);
-    gain.gain.linearRampToValueAtTime(0, at + long + (this.id === "vapur" ? 0.8 : 0.07));
-    const filter = this.audio.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = this.id === "vapur" ? 720 : wave === "sawtooth" ? 2400 : 3600;
-    filter.connect(gain).connect(this.out);
-    for (const frequency of notes) {
-      const tone = this.audio.createOscillator();
-      tone.type = wave;
-      tone.frequency.value = frequency;
-      const part = this.audio.createGain();
-      part.gain.value = 1 / notes.length ** 0.7;
-      tone.connect(part).connect(filter);
-      tone.start(at);
-      tone.stop(at + long + 0.9);
-    }
-    if (breath) this.puff(at, long, breath * 0.5, 2600, 1800);
+    const own = HORNS[this.id];
+    if (own) this.play(own[0], own[0] === "duduk" ? 1 : 0.6, own[1]);
+    // Tramvayın çanı: iki vuruş
+    else for (const d of [0, 0.32]) [940, 2594].forEach((f, i) => this.note(f, at + d, i ? 0.5 : 0.95, i ? 0.07 : 0.16, "sine"));
   }
 
-  /** Kapı: otobüste piston, metroda uyarı sesi. */
+  /** Kapı: havalı piston; metroda önce uyarı sesi. */
   doors(open: boolean) {
     const at = this.audio.currentTime;
-    if (this.id === "tren" || this.id === "tramvay") for (let i = 0; i < (open ? 2 : 4); i++) this.note(open ? 880 : 1175, at + i * 0.16, 0.13, 0.14, "sine");
-    else if (this.id !== "vapur") this.puff(at, 0.5, 0.26, open ? 3000 : 4200, open ? 4600 : 2400, "highpass");
-    this.puff(at + 0.42, 0.09, 0.3, 420, 140, "lowpass");
+    const rail = this.id === "tren" || this.id === "tramvay";
+    if (rail && !open) for (let i = 0; i < 3; i++) this.note(1047, at + i * 0.3, 0.2, 0.05, "sine");
+    if (this.id !== "vapur") this.play(open ? "ac" : "kapa", 0.5, 1, at + (rail && !open ? 0.7 : 0));
   }
-  /** Para üstü şıngırtısı; yolcu bindikçe. */
+  /** Kart okuyucunun bipi; yolcu bindikçe. */
   coin(i: number) {
-    this.note(1568 + (i % 4) * 196, this.audio.currentTime + 0.01, 0.16, 0.07, "triangle");
+    this.note(2050, this.audio.currentTime + 0.01 + (i % 3) * 0.03, 0.09, 0.035, "sine");
   }
   /** Durak tamam. */
   chime(good: boolean) {
     const at = this.audio.currentTime;
-    (good ? [659, 784, 1047] : [440, 349]).forEach((f, i) => this.note(f, at + i * 0.1, 0.4, 0.14, "triangle"));
+    (good ? [587, 880] : [392, 330]).forEach((f, i) => [1, 2.76].forEach((k, n) => this.note(f * k, at + i * 0.16, n ? 0.35 : 1.1, n ? 0.02 : 0.09, "sine")));
   }
 
   splash() {

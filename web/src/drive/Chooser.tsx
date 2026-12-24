@@ -8,6 +8,7 @@ import { GROUP_OF, labelOf, lineOf, modeName } from "../lines";
 import type { LatLon, LineInfo, Mode } from "../types";
 import { type CarId, CARS } from "./garage";
 import { rankOf, useRecord } from "./record";
+import { CREDITS } from "./records";
 
 const MODES: Mode[] = ["bus", "metro", "ferry", "metrobus", "tram", "dolmus", "minibus", "train", "funicular", "cable"];
 
@@ -62,11 +63,27 @@ export function Chooser(props: {
           )}
           <button type="button" className="drive-go" onClick={props.onGo} autoFocus>
             <Icon name="car" />
-            <span>{props.goal ? t("{place} için yola çık", { place: props.goal }) : t("Sür")}</span>
+            <span>{props.goal ? t("Yola çık") : t("Arabaya bin")}</span>
           </button>
           <p className="drive-help">
             {props.touch ? t("Solda direksiyon, sağda gaz ve fren.") : t("Oklar ya da WASD: sür. Boşluk: el freni. B: arkana bak. C: kamera. H: korna. R: yola dön.")}
           </p>
+          <details className="drive-credits">
+            <summary>{t("Sesler gerçek araçlardan")}</summary>
+            <ul>
+              {CREDITS.map((c) => (
+                <li key={c.page}>
+                  <a href={c.page} target="_blank" rel="noreferrer">
+                    {c.name}
+                  </a>
+                  <small>
+                    {c.by}, {c.licence}
+                  </small>
+                </li>
+              ))}
+              <li className="note">{t("Kayıtlar kısaltıldı ve döngüye çevrildi.")}</li>
+            </ul>
+          </details>
         </>
       ) : (
         <Duties index={props.index} at={props.at} onDuty={props.onDuty} busy={props.busy} />

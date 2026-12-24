@@ -3,6 +3,7 @@ import { type BufferGeometry, Color, DynamicDrawUsage, Group, InstancedBufferAtt
 import { raw } from "../alive/light";
 import { PAINTS, type Squad, trafficCar } from "./cars";
 import type { GroundTile, Line } from "./ground";
+import { lightAt, signal } from "./signals";
 import type { Terrain } from "./terrain";
 
 interface Mover {
@@ -36,6 +37,8 @@ interface Mover {
   /** Uzun tıkanınca kısa süre öteki arabalara bakmadan ilerler; kavşak kilitlenmez. */
   bold: number;
   idle: number;
+  /** Kırmızıda ya da kırmızının sırasında bekliyor. */
+  held: boolean;
 }
 
 const MIX: [Squad, number][] = [["araba", 0.44], ["taksi", 0.2], ["sahin", 0.1], ["broadway", 0.08], ["minibus", 0.1], ["otobus", 0.08]];
@@ -90,6 +93,10 @@ export class Traffic {
   private still: Matrix4[] = [];
   /** Yolda aynı anda en çok araba. */
   most = 40;
+  /** Gece yarısından sonra ışıklar sarı yanar, kimse beklemez. */
+  night = false;
+  /** Işıkların saati; levhadaki lambayla aynı. */
+  time = 0;
 
   constructor(car: ShaderMaterial, blob: ShaderMaterial, room: number, stall: number) {
     const models = Object.fromEntries(SQUADS.map((s) => [s, trafficCar(s)])) as Record<Squad, ReturnType<typeof trafficCar>>;
@@ -153,7 +160,7 @@ export class Traffic {
       const m: Mover = {
         squad, ...this.sizes[squad], paint: squad === "taksi" ? raw("#ffc20e") : squad === "minibus" ? raw(Math.random() < 0.6 ? "#2f7fd0" : "#f1f2f0") : squad === "otobus" ? raw(["#d3222f", "#f0a81c", "#2f8f5b"][Math.floor(Math.random() * 3)]) : this.paints[Math.floor(Math.random() * this.paints.length)],
         tile, line: tile.segmentLine[segment], dir, segment, gone: 0, lane: Math.random(), eager: 0.78 + Math.random() * 0.36, speed: info.speed * 0.7,
-        x: at.x, y: at.y, z: 0, angle: dir > 0 ? at.angle : at.angle + Math.PI, ox: 0, oy: 0, stun: 0, stuck: 0, stop: 0, yield: 0, bold: 0, idle: 0,
+        x: at.x, y: at.y, z: 0, angle: dir > 0 ? at.angle : at.angle + Math.PI, ox: 0, oy: 0, stun: 0, stuck: 0, stop: 0, yield: 0, bold: 0, idle: 0, held: false,
       }; // prettier-ignore
       this.movers.push(m);
       return true;
@@ -210,6 +217,22 @@ export class Traffic {
     return !!pick;
   }
 
+  /** Önündeki kırmızı ışığın dur çizgisine kalan yol; yoksa sonsuz. */
+  private red(m: Mover, info: Line): number {
+    const room = info.rank < 4 ? undefined : lightAt(m.tile, m.line * 2 + (m.dir > 0 ? 1 : 0));
+    if (room === undefined || signal(m.angle, this.time, this.night) === "green" || this.night) return Infinity;
+    const s = m.tile.segments;
+    const last = m.dir > 0 ? info.first + info.count - 1 : info.first;
+    let left = -m.gone;
+    for (let i = m.segment; ; i += m.dir) {
+      left += Math.hypot(s[i * 4 + 2] - s[i * 4], s[i * 4 + 3] - s[i * 4 + 1]);
+      if (i === last || left > 90) break;
+    }
+    left -= room + 6 + m.length / 2;
+    // Sarıda yetişemeyecek kadar yakınsa geçer; kavşağa girmiş olan durmaz.
+    return left < -1.5 || left > 46 || (signal(m.angle, this.time, this.night) === "amber" && left < m.speed * 1.1) ? Infinity : Math.max(0, left);
+  }
+
   step(dt: number, terrain: Terrain, p: Player, crowd: number) {
     const want = Math.round(this.most * crowd);
     const first = this.movers.length === 0;
@@ -239,6 +262,10 @@ export class Traffic {
       m.yield += ((facing || (m.yield > 0.4 && d < 24) ? 2.5 : 0) - m.yield) * (1 - Math.exp(-dt * 1.7));
       if (facing && m.yield > 1.4) [gap, lead] = [Math.max(gap, 9), 0];
       let goal = info.speed * m.eager;
+      // Kırmızıda dur çizgisinin önünde bekler; arkasındakiler de sıraya girer.
+      const red = this.red(m, info);
+      if (red < gap) [gap, lead] = [red, 0];
+      m.held = red < 30 || (gap < 9 && this.movers.some((o) => o.held && o !== m && Math.hypot(o.x - m.x, o.y - m.y) < 16 && Math.cos(o.angle - m.angle) > 0.7));
       // Viraja ve yol sonuna yavaşlayarak girer.
       const here = this.spot(m);
       const swing = Math.abs(bend(here.angle - m.angle));
@@ -250,8 +277,8 @@ export class Traffic {
       const before = m.speed;
       m.speed += Math.min(rate * dt, Math.max(-rate * dt, goal - m.speed));
       m.stop += ((before - m.speed > 1.2 * dt || m.speed < 0.4 ? 1 : 0) - m.stop) * Math.min(1, dt * 10);
-      m.stuck = m.speed < 0.4 && !m.stun ? m.stuck + dt : Math.max(0, m.stuck - dt * 2);
-      m.idle = m.speed < 0.4 ? m.idle + dt : 0;
+      m.stuck = m.held ? 0 : m.speed < 0.4 && !m.stun ? m.stuck + dt : Math.max(0, m.stuck - dt * 2);
+      m.idle = m.held ? 0 : m.speed < 0.4 ? m.idle + dt : 0;
       if (m.idle > 11 && d > 45) return false;
 
       m.gone += m.speed * dt;

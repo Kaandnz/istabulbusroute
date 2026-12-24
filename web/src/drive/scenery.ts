@@ -4,15 +4,19 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
-
+  CircleGeometry,
+  Color,
   CylinderGeometry,
   DoubleSide,
   DynamicDrawUsage,
   Group,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   PlaneGeometry,
   ShaderMaterial,
+  Shape,
+  ShapeGeometry,
 } from "three";
 import { raw } from "../alive/light";
 import { CHROME, GLASS, MATTE, PAINT, Shell, SIGN } from "./cars";
@@ -77,6 +81,89 @@ export class Ribbon {
   dispose() {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
+  }
+}
+
+/** Varılacak yerin işareti: gökten iner, uzaktan da görünür, yaklaşınca yerdeki halkanın üstünde durur. */
+export class Pin {
+  readonly group = new Group();
+  private body: Mesh<BufferGeometry, MeshBasicMaterial>;
+  private ring: Mesh<BufferGeometry, ShaderMaterial>;
+  private fall = 0;
+  private at = { x: 0, y: 0 };
+  constructor(share: Uniforms) {
+    // Haritadaki işaretin kendisi: hep sürücüye dönük düz damla, beyaz çerçeve ve göz
+    const drop = (r: number, tip: number) => {
+      const shape = new Shape();
+      const a = Math.asin(Math.min(0.99, r / (3.1 - tip)));
+      shape.moveTo(0, tip);
+      shape.lineTo(Math.cos(a) * r, 3.1 - Math.sin(a) * r);
+      shape.absarc(0, 3.1, r, -a, Math.PI + a, false);
+      shape.closePath();
+      return new ShapeGeometry(shape, 24);
+    };
+    const parts: [BufferGeometry, string, number][] = [
+      [drop(1.2, -0.28), "#ffffff", 0],
+      [drop(1.05, 0), "#e0263a", 0.02],
+      [new CircleGeometry(0.42, 28).translate(0, 3.1, 0), "#ffffff", 0.04],
+    ];
+    const [position, color, index]: [number[], number[], number[]] = [[], [], []];
+    const c = new Color();
+    for (const [g, tint, front] of parts) {
+      const base = position.length / 3;
+      const p = g.getAttribute("position");
+      c.set(tint);
+      // Düzlem x-y'de çizildi: y yukarı, yüzü +x'e bakar.
+      for (let i = 0; i < p.count; i++) {
+        position.push(front, p.getX(i), p.getY(i));
+        color.push(c.r, c.g, c.b);
+      }
+      index.push(...Array.from(g.index!.array, (i) => i + base));
+      g.dispose();
+    }
+    const shape = new BufferGeometry();
+    shape.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
+    shape.setAttribute("color", new BufferAttribute(new Float32Array(color), 3));
+    shape.setIndex(index);
+    this.body = new Mesh(shape, new MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, side: DoubleSide }));
+    this.body.renderOrder = 40;
+    this.ring = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: S.RING_VERTEX, fragmentShader: S.RING_FRAGMENT, uniforms: { ...share, uTone: u(tone("#e0263a")) }, transparent: true, depthWrite: false }));
+    this.ring.renderOrder = 6;
+    this.group.add(this.body, this.ring);
+    this.group.visible = false;
+    this.body.frustumCulled = this.ring.frustumCulled = false;
+  }
+  drop(at: [number, number] | null) {
+    this.group.visible = !!at;
+    if (!at) return;
+    this.fall = 1;
+    this.move(...at);
+  }
+  move(x: number, y: number) {
+    this.at = { x, y };
+  }
+  update(dt: number, time: number, eye: { x: number; y: number }) {
+    if (!this.group.visible) return;
+    this.fall *= Math.exp(-dt * 3.4);
+    const [dx, dy] = [this.at.x - eye.x, this.at.y - eye.y];
+    const d = Math.hypot(dx, dy);
+    // Çok uzaktaki işaret ufka, aynı yöne çekilir; ekranda hep okunur boyda kalır.
+    const k = Math.min(1, 900 / Math.max(d, 1));
+    const size = Math.max(1.3, d * k * 0.02);
+    this.body.position.set(eye.x + dx * k, eye.y + dy * k, 1.6 + d * k * 0.035 + this.fall * 60 + Math.sin(time * 2.2) * 0.12 * size);
+    this.body.scale.setScalar(size);
+    this.body.rotation.z = Math.atan2(-dy, -dx);
+    // Yakında binanın ardında kalır, uzakta üstünden görünür.
+    this.body.material.depthTest = d < 70;
+    this.ring.visible = d < 400;
+    this.ring.position.set(this.at.x, this.at.y, 0.07);
+    this.ring.scale.setScalar(5.5);
+  }
+  dispose() {
+    for (const m of [this.body, this.ring]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
   }
 }
 

@@ -175,13 +175,14 @@ Yakınlaşınca harita 3D şehre dönüşür: çatılı, pencereli binalar, ağa
 
 ### Araba sür
 
-<img src="docs/media/araba.webp" width="900" alt="Kırmızı '69 Mustang Taksim'de rota şeridini izliyor, tavanında kedi oturuyor">
+<img src="docs/media/araba.webp" width="900" alt="Kırmızı klasik araba rota şeridini izliyor, tavanında kedi oturuyor">
 
-Kediye dokun, *Direksiyona geç* de; ya da yol tarifinde **Kendin sür**'e bas, oraya arabayla sen git.
+Kediye dokun, *Direksiyona geç* de, arabanı seçip bin. Uygulama sorar: **Nereye gidiyorsun?** Yeri söyle; yol çizilir, varacağın yere işaret iner, sen sürersin.
 
-- **Dokuz araç:** Charger '69, Mustang '69, Şahin, Accord CA3, Broadway, Tesla, taksi, minibüs, otobüs. Her birinin vitesi, torku ve yol tutuşu ayrı: Charger gazla kayar, Tesla anında fırlar.
-- **Her motorun kendi sesi:** silindirler kendi ateşleme sırasıyla tarayıcıda üretilir; ses dosyası yoktur.
-- **Yoldan rota:** tek yönleri bilir, dönüşü tabelada ve sesle söyler, saparsan yenisini bulur.
+- **Dokuz araç:** eski Amerikan, klasik spor, eski sedan, seksenler, aile arabası, elektrikli, taksi, minibüs, otobüs. Her birinin vitesi, torku ve yol tutuşu ayrı: arkadan itişliler gazla kayar, elektrikli anında fırlar.
+- **Gerçek motor sesleri:** Wikimedia Commons'taki açık lisanslı kayıtlardan kesildi; marş, korna, otobüs kapısı ve vapur düdüğü de gerçektir. Sahipleri araba seçme ekranında ve [`records.ts`](web/src/drive/records.ts) içinde yazar.
+- **Yaşayan yollar:** trafik ışıkları (trafik de uyar), levhalar, yaya geçitleri, rögarlar, yamalar, dubalar, banklar. Çarpılan levha devrilir, kaldırımdaki kedi kaçar.
+- **Yoldan rota:** tek yönleri bilir, dönüşü tabelada gösterir, saparsan yenisini bulur.
 - **Gerçek sokaklar:** yollar, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir. Trafik, park etmiş arabalar, gece farlar vardır.
 - **Klavye, oyun kolu ya da telefonda direksiyon ve pedallar.** Kaydırınca etrafa, düğmeyle arkana bakarsın.
 
@@ -461,7 +462,7 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 - Meet friends in the middle, take the scenic route, stop at a pharmacy on the way, or build your own day tour.
 - Search 74,000 places with no paid API and no key.
 - No server at all: routing and search run in your browser, and keep working offline.
-- Drive a '69 Charger, a Şahin or a Tesla through the real streets, or take a shift as a bus, metro, tram or ferry driver.
+- Drive a muscle car, an old sedan or an electric one through the real streets, or take a shift as a bus, metro, tram or ferry driver.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.
 
 Vehicles are shown where the timetable says they should be, not at their live position. The interface is available in English: open the layers menu and choose *English*. To run it, follow [Kurulum](#kurulum).

@@ -27,7 +27,7 @@ export class Controls {
   }
 
   private down = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.target instanceof HTMLInputElement) return;
     // Düğme klavyeyle seçilirken boşluk ve Enter onundur.
     const button = (e.target as Element | null)?.closest?.("button, a, input");
     if (button && (e.code === "Enter" || e.code === "Space") && button.matches(":focus-visible")) return;

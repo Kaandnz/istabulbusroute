@@ -86,7 +86,7 @@ export interface Craft {
 
 const G = 9.81;
 /** Yolda kalmak kolay olsun diye lastikler gerçeğinden biraz iyi tutar. */
-const FORGIVING = 1.12;
+const FORGIVING = 1.22;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Devrin son devre oranına göre tork payı. */
@@ -110,7 +110,7 @@ export function pull(e: Engine, rpm: number): number {
   return e.power ? Math.min(most, (e.power * 9549) / Math.max(rpm, 1)) : most;
 }
 /** Lastiğin yan kuvveti: kayma açısı arttıkça önce hızla büyür, tepeden sonra yavaşça azalır. */
-const bite = (angle: number) => Math.sin(1.42 * Math.atan(11 * angle));
+const bite = (angle: number) => Math.sin(1.42 * Math.atan(15 * angle));
 
 export class Motion implements Craft {
   x = 0;
@@ -136,6 +136,8 @@ export class Motion implements Craft {
   private shifting = 0;
   private rested = 0;
   private surface = 1;
+  /** Kuyruğun ne kadar boşta olduğu, 0..1: el freni ve arkadan itişte gaz açar, kendiliğinden kapanır. */
+  private tail = 0;
 
   spec: Handling;
   constructor(spec: Handling) {
@@ -144,7 +146,7 @@ export class Motion implements Craft {
   }
 
   place(x: number, y: number, heading: number, z = 0) {
-    Object.assign(this, { x, y, z, heading, vx: 0, vy: 0, vz: 0, spin: 0, steer: 0, ahead: 0, aside: 0, push: 0, slip: 0, crash: 0, airborne: false, gear: 1, rpm: this.spec.engine.idle, load: 0, shifting: 0 });
+    Object.assign(this, { x, y, z, heading, vx: 0, vy: 0, vz: 0, spin: 0, steer: 0, ahead: 0, aside: 0, push: 0, slip: 0, crash: 0, airborne: false, gear: 1, rpm: this.spec.engine.idle, load: 0, shifting: 0, tail: 0 });
   }
 
   get speed() {
@@ -194,12 +196,15 @@ export class Motion implements Craft {
     const surface = (this.paved ? 1 : 0.62) * this.surface * FORGIVING;
 
     // Tam kırınca ön lastik tutuşunun tepesine gelir, ötesine geçmez: hızlıyken direksiyon az döner.
-    const most = Math.min(0.6, (spec.base * spec.grip[0] * surface * G) / Math.max(v * v, 1) + 0.055);
+    const most = Math.min(0.6, (spec.base * spec.grip[0] * surface * G) / Math.max(v * v, 1) + 0.034);
     const beta = v > 4 && ahead > 0 ? Math.atan2(aside, ahead) : 0;
     // Kuyruk atınca direksiyon kendiliğinden gidiş yönüne toplar.
-    const catching = clamp(beta * (0.55 + spec.calm * 0.35), -0.42, 0.42);
+    const astray = beta - clamp(beta, -0.16, 0.16);
+    const catching = clamp(astray * 0.9, -0.42, 0.42);
     const want = clamp(clamp(pedals.steer, -1, 1) * most + catching, -0.62, 0.62);
-    const quick = (Math.abs(want) > Math.abs(this.steer) ? 3.6 : 5.2) * (0.45 + most);
+    // Hafif araba direksiyona anında uyar, ağır araç biraz bekletir.
+    const agile = clamp(1.25 - spec.mass / 16000, 0.5, 1.2);
+    const quick = (Math.abs(want) > Math.abs(this.steer) ? 4.6 : 7.5) * (0.4 + most) * agile;
     this.steer += clamp(want - this.steer, -quick * dt, quick * dt);
 
     if (!this.airborne) {
@@ -236,22 +241,35 @@ export class Motion implements Craft {
 
       const drag = 0.6 * spec.drag * ahead * v + mass * G * (this.paved ? 0.013 : 0.11) * Math.sign(ahead) * Math.min(1, v * 2);
       const ax = (fxF * cf - fyF * sf + fxR - drag) / mass - G * Math.sin(this.pitch) * 0.8;
-      const ay = (fyF * cf + fxF * sf + fyR) / mass;
+      let ay = (fyF * cf + fxF * sf + fyR) / mass;
       const inertia = (mass * (spec.length ** 2 + spec.width ** 2)) / 12.5;
       let turn = (a * (fyF * cf + fxF * sf) - b * fyR) / inertia;
-      // Savrulma yardımı: dönüş, direksiyonun istediğinden koparsa toplanır.
-      if (!pedals.hand && v > 5) turn -= (this.spin - clamp((ahead * Math.tan(this.steer)) / spec.base, -1.6, 1.6)) * (0.5 + spec.calm * 3.2);
+      // Denge kontrolü: araba, direksiyonun istediği ve yolun izin verdiği kadar döner. Arkadan itişlide gaz kuyruğu biraz bırakır.
+      if (v > 2.5) {
+        const most = spec.grip[0] * surface * G;
+        const limit = (most * 0.94) / Math.max(v, 4);
+        const asked = clamp((ahead * Math.tan(clamp(this.steer - catching, -0.62, 0.62))) / spec.base, -limit, limit);
+        // Arkadan itişlide tam kırıp gaza basmak kuyruğu açar; el freni her arabada.
+        const swing = share < 0.3 ? pedals.gas * clamp(Math.abs(pedals.steer) * 2 - 1, 0, 1) * clamp((0.62 - spec.calm) * 1.5, 0, 0.72) * clamp((24 - v) / 10, 0, 1) : 0;
+        const open = pedals.hand ? 1 : swing;
+        this.tail += (open - this.tail) * (1 - Math.exp(-dt * (open > this.tail ? (pedals.hand ? 14 : 2.2) : 2.8)));
+        const held = (1 - this.tail) * Math.min(1, (v - 2.5) / 4);
+        turn += (asked - this.spin) * (0.6 + 13 * agile * held);
+        // Lastik arabayı burnunun gösterdiği yöne, yolun izin verdiği kadar iter.
+        const want = clamp(this.spin * ahead - aside * 7 * agile, -most, most);
+        ay += (want - ay) * held * (0.66 + spec.calm * 0.26);
+      } else this.tail = 0;
       // Drift açısının bir sınırı var: kuyruk o açıda asılı kalır, araba kendi çevresinde dönmez.
       if (ahead > 3) {
-        const hang = pedals.hand ? 1.05 : 0.62 - spec.calm * 0.36;
+        const hang = pedals.hand ? 0.95 : 0.46 - spec.calm * 0.26;
         const over = beta - clamp(beta, -hang, hang);
         turn += over * 26 - (over ? this.spin * 3.2 * (over * this.spin < 0 ? 1 : 0) : 0);
       }
       turn -= this.spin * (v < 3 ? 1.6 : 0.25);
 
-      const spin = this.spin;
-      ahead += (ax + spin * aside) * dt;
-      aside += (ay - spin * ahead) * dt;
+      // Hız dünya ekseninde saklanır, dönüş payı bir sonraki adımda kendiliğinden gelir; burada eklenirse iki kez sayılır.
+      ahead += ax * dt;
+      aside += ay * dt;
       this.spin += turn * dt;
       const idle = pedals.gas === 0 && (!back || pedals.hand);
       if (idle && Math.abs(ahead) < 0.22 && Math.abs(this.pitch) < 0.1) [ahead, aside, this.spin] = [0, aside * 0.8, this.spin * 0.8];

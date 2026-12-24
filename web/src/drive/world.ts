@@ -63,10 +63,12 @@ import { NUDGE } from "./nudge";
 import { type Craft, Motion, type Pedals, type Surroundings } from "./physics";
 import { RailMotion } from "./rail";
 import type { CarRoute } from "./road";
-import { cableway, type Halt, Halts, laneOf, Ribbon, Tunnel, Wake } from "./scenery";
+import { cableway, type Halt, Halts, laneOf, Pin, Ribbon, Tunnel, Wake } from "./scenery";
 import * as S from "./shaders";
+import { Street } from "./street";
 import { type Card, levels, Shift, type ShiftEvent, type ShiftStop } from "./shift";
-import { CarSound } from "./sound";
+import type { Sketch } from "./Ask";
+import { CarSound, prepare } from "./sound";
 import { footprint, Terrain } from "./terrain";
 import { Track, type Turn, type Way } from "./track";
 import { Traffic } from "./traffic";
@@ -108,7 +110,7 @@ export interface Report {
   target: { distance: number; turn: number; seconds: number } | null;
   /** Rotadaki sıradaki dönüş. */
   next: { way: Way; distance: number; street: string } | null;
-  job: { stop: string; left: number; index: number; total: number; phase: Shift["phase"]; aboard: number; comfort: number; late: number; hold: number } | null;
+  job: { stop: string; left: number; index: number; total: number; phase: Shift["phase"]; aboard: number; comfort: number; late: number; hold: number; /** İki durak arasında alınan yol, 0..1. */ part: number } | null;
   reversing: boolean;
   sunk: boolean;
 }
@@ -118,6 +120,8 @@ export interface DriveEvents {
   failed: () => void;
   report: (r: Report) => void;
   arrived: (goal: Goal) => void;
+  /** Rota arandı; yoldan gidilemiyorsa boş gelir. */
+  routed: (sketch: Sketch | null) => void;
   /** Görevde olanlar; vardiya bitince karne gelir. */
   shift: (what: ShiftEvent, card: Card | null) => void;
 }
@@ -215,6 +219,7 @@ export class DriveWorld {
   private turned = 0;
   private traffic: Traffic;
   private signs = new Signs(this.uniforms);
+  private street = new Street(this.uniforms, this.mat.fixture);
   private skids: Skids;
   private puffs: Puffs;
   private sound: CarSound | null = null;
@@ -250,6 +255,7 @@ export class DriveWorld {
   private halts = new Halts(this.uniforms, this.mat.car);
   private ribbon = new Ribbon(this.uniforms);
   private wake = new Wake(this.uniforms);
+  private pin = new Pin(this.uniforms);
   /** Tünel ağzında ekranı bir an karartan perde. */
   private curtain = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: S.SKY_VERTEX, fragmentShader: "uniform float uDark; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uDark); }", uniforms: { uDark: u(0) }, transparent: true, depthTest: false, depthWrite: false }));
   /** Denizde ve rayda zamanı hızlandırma. */
@@ -303,7 +309,7 @@ export class DriveWorld {
     this.land.renderOrder = 2;
     this.sky.frustumCulled = this.land.frustumCulled = false;
     this.town.add(this.sky, this.land, this.weather.group);
-    this.scene.add(this.sun, this.air, this.town, this.frame, this.blob, this.halts.group, this.ribbon.mesh, this.wake.mesh, this.curtain);
+    this.scene.add(this.sun, this.air, this.town, this.frame, this.blob, this.halts.group, this.ribbon.mesh, this.wake.mesh, this.pin.group, this.curtain);
     this.curtain.frustumCulled = false;
     this.curtain.renderOrder = 60;
     this.blob.renderOrder = 4;
@@ -327,7 +333,7 @@ export class DriveWorld {
     this.traffic = new Traffic(this.mat.car, this.mat.blob, 34, FULL.stall);
     this.skids = new Skids(this.mat.skid);
     this.puffs = new Puffs(this.mat.puff);
-    this.town.add(this.bulbs, this.signs.group, this.traffic.group, this.skids.mesh, this.puffs.points);
+    this.town.add(this.bulbs, this.signs.group, this.street.group, this.traffic.group, this.skids.mesh, this.puffs.points);
 
     this.frame.add(this.body);
     this.cat = new Mesh(streetCat("sarman"), new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
@@ -466,6 +472,7 @@ export class DriveWorld {
       this.scene.add(node);
       this.tail = { node, heading: this.motion.heading };
     }
+    prepare(id);
     this.sound?.become(id);
   }
 
@@ -508,7 +515,13 @@ export class DriveWorld {
     this.goal = goal;
     this.route = null;
     this.ribbon.hide();
+    this.pin.drop(goal && this.local(goal.lon, goal.lat));
     if (goal) void this.seek();
+  }
+  /** Araba bırakıldığı yerden henüz kıpırdamadı mı; "Sür"e rota gelmeden basılmış olabilir. */
+  private get parked(): boolean {
+    const { motion, safe } = this;
+    return !this.started || (motion.speed < 1.5 && Math.hypot(motion.x - safe.x, motion.y - safe.y) < 4);
   }
   private async seek() {
     const { goal } = this;
@@ -516,20 +529,34 @@ export class DriveWorld {
     const ticket = ++this.seeking;
     this.sought = this.time;
     const { heading } = this.motion;
-    const found = await this.ask<CarRoute>({ what: "route", from: this.where(), to: { lat: goal.lat, lon: goal.lon }, heading: this.started ? heading : null });
-    if (!found || ticket !== this.seeking || goal !== this.goal || found.path.length < 2) return;
+    const found = await this.ask<CarRoute>({ what: "route", from: this.where(), to: { lat: goal.lat, lon: goal.lon }, heading: this.parked ? null : heading });
+    if (ticket !== this.seeking || goal !== this.goal) return;
+    if (!found || found.path.length < 2) return this.events.routed(null);
     const track = new Track(found.path.map(([lon, lat]) => this.local(lon, lat)));
     this.route = { track, s: 0, off: 0, turns: track.turns(), seconds: found.seconds };
     this.ribbon.paint("#2f9bff");
     this.ribbon.hide();
+    const end = track.spot(track.length);
+    this.pin.move(end.x, end.y);
+    this.events.routed(this.sketch(track, found.seconds));
     // Yola çıkmadan önce araba rotanın başında, gidiş yönüne bakar.
-    if (this.started || !this.landed || track.length < 40) return;
+    if (!this.parked || !this.landed || track.length < 40) return;
     const p = track.spot(8);
     const angle = track.heading(10, 6);
     const { aside, z } = this.lane(p.x, p.y, angle);
     this.motion.place(p.x + Math.sin(angle) * aside, p.y - Math.cos(angle) * aside, angle, z);
     this.yaw = angle;
     this.safe = { x: this.motion.x, y: this.motion.y, heading: angle };
+  }
+  /** Yolun kuşbakışı çizgisi, yüz birimlik kareye ortalanmış. */
+  private sketch(track: Track, seconds: number): Sketch {
+    const points = Array.from({ length: 91 }, (_, i) => track.spot((track.length * i) / 90));
+    const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const k = 100 / Math.max(x1 - x0, y1 - y0, 1);
+    const [px, py] = [(100 - (x1 - x0) * k) / 2, (100 - (y1 - y0) * k) / 2];
+    const at = points.map((p): [number, number] => [Number((px + (p.x - x0) * k).toFixed(1)), Number((py + (y1 - p.y) * k).toFixed(1))]);
+    return { d: `M${at.map((p) => p.join(" ")).join("L")}`, from: at[0], to: at[90], metres: track.length, seconds };
   }
   /** Uzun yolun sonuna yaklaştırır: varışa bir kilometre kala bırakır. */
   skip() {
@@ -557,6 +584,7 @@ export class DriveWorld {
   /** Vardiyayı kurar: aracı ilk durağa koyar, durakları ve rayı yerleştirir. */
   async begin(plan: ShiftPlan) {
     this.endShift();
+    this.pin.drop(null);
     this.goal = null;
     this.route = null;
     this.ribbon.hide();
@@ -837,9 +865,11 @@ export class DriveWorld {
     this.halts.dispose();
     this.ribbon.dispose();
     this.wake.dispose();
+    this.pin.dispose();
     this.sound?.stop();
     this.traffic.dispose();
     this.signs.dispose();
+    this.street.dispose();
     this.scene.traverse((node) => (node as Mesh).geometry?.dispose());
     for (const m of [...this.materials, this.stone, this.cables, this.cat.material as MeshLambertMaterial, this.sky.material]) m.dispose();
     this.glow.dispose();
@@ -1151,6 +1181,7 @@ export class DriveWorld {
     bulbs.needsUpdate = true;
     for (const mesh of [...this.trees, ...this.treeShades, this.lamps, this.pools]) mesh.instanceMatrix.needsUpdate = true;
     this.signs.gather(this.terrain, x, y, this.phone ? 70 : 110);
+    this.street.gather(this.terrain, x, y, this.phone ? 110 : 190, (px, py) => this.halts.covers(px, py));
     this.traffic.park(this.terrain, x, y, this.phone ? 130 : 210, (px, py) => this.halts.covers(px, py));
     this.traffic.most = tier.traffic;
   }
@@ -1287,6 +1318,16 @@ export class DriveWorld {
     const busy = hour < 6 ? 0.35 : hour < 7 || hour > 22 ? 0.6 : 1;
     // Yolun ortasından giden tramvay önündekini iter; metro ve vapur trafiğe karışmaz.
     if (this.rail && motion.z > -2 && !this.rail.spec.air) traffic.hits(motion.x + Math.cos(motion.heading) * 5, motion.y + Math.sin(motion.heading) * 5, motion.z, this.spec.width / 2 + 0.3, () => {});
+    this.street.night = hour < 5.5;
+    if (!this.rail && !boat && this.started) {
+      const fell = this.street.knock({ x: motion.x, y: motion.y, z: motion.z, heading: motion.heading, speed: motion.speed, length: this.spec.length, width: this.spec.width });
+      if (fell) {
+        this.sound?.thump(1.4 + Math.min(3, motion.speed * 0.12));
+        [motion.vx, motion.vy] = [motion.vx * 0.965, motion.vy * 0.965];
+      }
+    }
+    this.street.update(dt, this.time);
+    [traffic.night, traffic.time] = [this.street.night, this.time];
     traffic.step(dt, terrain, { x: motion.x, y: motion.y, z: motion.z, heading: motion.heading, speed: motion.speed, length: this.spec.length }, busy);
 
     // Deniz: araba batar, son güvenli yolda yeniden doğar.
@@ -1332,6 +1373,7 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     if (away < goal.r) this.reach(goal);
   }
   private reach(goal: Goal) {
+    this.pin.drop(null);
     this.goal = null;
     this.route = null;
     this.ribbon.hide();
@@ -1450,7 +1492,7 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     const ease = (k: number) => 1 - Math.exp(-dt * k);
     // Kayarken kamera burnun değil gidişin arkasında kalır.
     const course = motion.ahead > 4 ? motion.heading + Math.atan2(motion.aside, motion.ahead) * 0.45 : motion.heading;
-    this.yaw = wrap(this.yaw + wrap(course - this.yaw) * ease(this.view === "hood" ? 30 : 2.6 + motion.speed * 0.09));
+    this.yaw = wrap(this.yaw + wrap(course - this.yaw) * ease(this.view === "hood" ? 30 : 4.6 + motion.speed * 0.1));
     if (Math.abs(this.whirl) > 0.05) {
       this.lookYaw = wrap(this.lookYaw - this.whirl * dt);
       this.whirl *= 1 - ease(3.4);
@@ -1521,6 +1563,7 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     this.curtain.visible = mouth > 0.01;
     camera.position.copy(this.eye);
     camera.lookAt(this.lens);
+    this.pin.update(dt, this.time, this.eye);
     // Araba seçilirken görüntü yukarı kayar: araba alttaki panelin üstünde kalır.
     this.raised += ((this.started ? 0 : portrait ? 0.17 : 0.2) - this.raised) * ease(4);
     if (this.raised > 0.002) camera.setViewOffset(1000 * camera.aspect, 1000, 0, 1000 * this.raised, 1000 * camera.aspect, 1000);
@@ -1650,12 +1693,18 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
         comfort: job.shift.comfort,
         late: job.shift.phase === "drive" ? job.shift.seconds - job.shift.stop.due : job.shift.late,
         hold: job.shift.hold,
+        part: this.between(job),
       },
       reversing: motion.ahead < -0.5,
       sunk: this.sunk > 0,
     });
   }
   private exit = { at: -1, street: "" };
+  private between({ shift, stops, docks }: NonNullable<DriveWorld["job"]>): number {
+    const [a, b] = [Math.max(0, shift.next - 1), Math.min(shift.next, stops.length - 1)];
+    const long = this.boat ? Math.hypot(docks[a].x - docks[b].x, docks[a].y - docks[b].y) : stops[b].at - stops[a].at;
+    return Math.min(1, Math.max(0, 1 - shift.left / Math.max(1, long)));
+  }
 
   /** Haritacık: çevredeki yollar, gidiş yönü yukarıda. */
   chart(paper: CanvasRenderingContext2D, size: number) {

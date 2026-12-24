@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import type { VectorTile } from "@mapbox/vector-tile";
 import { DECKS, deckOf, lift } from "../src/drive/decks.ts";
 import { makeGrid, look } from "../src/drive/grid.ts";
-import { buildGround, FACE, foot, type GroundJob, WET } from "../src/drive/ground.ts";
+import { buildGround, FACE, foot, type GroundJob, rounded, WET } from "../src/drive/ground.ts";
 import { BoatMotion } from "../src/drive/boat.ts";
-import { blend, engineLoop, VOICES } from "../src/drive/engine.ts";
+import { blend, CREDITS, ENGINES, pitchOf } from "../src/drive/records.ts";
 import { CARS, carOf } from "../src/drive/garage.ts";
 import { Motion, type Pedals, type Surroundings } from "../src/drive/physics.ts";
 import { RailMotion } from "../src/drive/rail.ts";
+import { signal } from "../src/drive/signals.ts";
 import { levels, Shift } from "../src/drive/shift.ts";
 import { Track } from "../src/drive/track.ts";
 import { StreetGraph } from "../src/engine/streets.ts";
@@ -248,23 +250,60 @@ test("ray rampaları trenin çıkabileceği eğimdedir", () => {
   for (let s = 0; s < 3990; s += 10) assert.ok(Math.abs(z(s + 10) - z(s)) / 10 < 0.1, `${s} m`);
 });
 
-test("motor döngüleri kesintisiz, dengeli ve birbirinden farklıdır", () => {
-  const shape = (id: keyof typeof VOICES) => {
-    const v = VOICES[id]!;
-    const wave = engineLoop(v, v.rpms[1], true, 16000);
-    const peak = wave.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
-    const mean = wave.reduce((m, x) => m + x, 0) / wave.length;
-    assert.ok(peak > 0.4 && peak <= 0.81, `${id} tepe ${peak}`);
-    assert.ok(Math.abs(mean) < 0.12, `${id} kayık ${mean}`);
-    assert.ok(Math.abs(wave[0] - wave[wave.length - 1]) < 0.35, `${id} ek yeri`);
-    return wave;
-  };
-  const waves = (["charger", "mustang", "sahin", "accord", "broadway"] as const).map(shape);
-  assert.equal(new Set(waves.map((w) => w.slice(0, 50).join())).size, waves.length);
-  for (const rpm of [500, 900, 2000, 7000]) {
-    const sum = blend([800, 1900, 3700], rpm).reduce((m, b) => m + b.gain ** 2, 0);
-    assert.ok(Math.abs(sum - 1) < 0.02, `${rpm} devirde ${sum}`);
+test("her motorun gerçek kaydı var; devir arttıkça ses tizleşir, geçişte ne susar ne patlar", () => {
+  for (const [id, v] of Object.entries(ENGINES)) {
+    assert.ok(existsSync(new URL(`../src/drive/ses/${v.file}.m4a`, import.meta.url)), `${id} kaydı yok`);
+    v.loops.forEach(([f, at, long], i) => {
+      assert.ok(long > 1.5 && at >= 0.09, `${id} döngüsü ${i}`);
+      // Döngüler dosyada üst üste binmez ve pesten tize dizilidir.
+      if (i) assert.ok(f > v.loops[i - 1][0] && at > v.loops[i - 1][1] + v.loops[i - 1][2], `${id} sırası ${i}`);
+    });
+    let last = 0;
+    for (let u = 0; u <= 1; u += 0.05) {
+      const f = pitchOf(v, u);
+      assert.ok(f > last, `${id} ${u}`);
+      last = f;
+      const parts = blend(v, f);
+      const sum = parts.reduce((m, b) => m + b.gain ** 2, 0);
+      assert.ok(Math.abs(sum - 1) < 0.02, `${id} ${u} toplam ${sum}`);
+      // Duyulan döngü aslından çok uzağa çekilmez; yoksa yine yapay durur.
+      for (const [i, b] of parts.entries()) if (b.gain > 0.72) assert.ok(b.speed / v.tune / v.loops[i][3] > 0.6 && b.speed / v.tune / v.loops[i][3] < 1.6, `${id} ${u} hız ${b.speed}`);
+    }
   }
+  // Otobüs pes kalır: ralli arabası gibi bağırmaz.
+  assert.ok(pitchOf(ENGINES.otobus!, 1) < 110 && pitchOf(ENGINES.otobus!, 0) < 30);
+  for (const c of CREDITS) assert.ok(c.by && /^CC/.test(c.licence) && c.page.startsWith("https://commons.wikimedia.org/"), c.name);
+});
+
+test("araba baktığı yöne gider: virajda dışarı kaymaz, direksiyona hemen uyar", () => {
+  for (const spec of CARS) {
+    const car = new Motion(spec);
+    [car.vx, car.gear] = [14, Math.min(3, spec.engine.gears.length)];
+    const heavy = spec.mass > 5000;
+    for (let i = 0; i < 96; i++) car.step(1 / 120, press({ gas: 0.3, steer: 1 }), open);
+    // 0,8 saniyede yana en az iki metre (ağır araçta bir buçuk) ve küçük kayma açısı
+    assert.ok(car.y > (heavy ? 1.5 : 2), `${spec.id} yana ${car.y.toFixed(2)}`);
+    assert.ok(Math.abs(Math.atan2(car.aside, car.ahead)) < 0.3, `${spec.id} kayıyor`);
+  }
+});
+
+test("yol köşesi yuvarlanır: uçlar yerinde kalır, eğri köşeden bir metreden çok ayrılmaz", () => {
+  const made = rounded([0, 0, 50, 0, 50, 60, 90, 90]);
+  assert.deepEqual([made.slice(0, 2), made.slice(-2)], [[0, 0], [90, 90]]);
+  let near = Infinity;
+  for (let i = 2; i < made.length; i += 2) {
+    near = Math.min(near, foot(made.slice(i - 2, i + 2), 0, 50, 0)[0]);
+    if (i < made.length - 2) {
+      const [ax, ay, x, y, bx, by] = made.slice(i - 2, i + 4);
+      assert.ok(Math.abs(Math.atan2((x - ax) * (by - y) - (y - ay) * (bx - x), (x - ax) * (bx - x) + (y - ay) * (by - y))) < 0.45);
+    }
+  }
+  assert.ok(near < 0.95, `köşeden ${near}`);
+});
+
+test("ışıklar: kesişen yollar aynı anda yeşil yanmaz, gece sarı yanıp söner", () => {
+  for (let time = 0; time < 70; time += 0.5) assert.ok(!(signal(0, time, false) !== "red" && signal(Math.PI / 2, time, false) !== "red"), `${time}`);
+  assert.deepEqual(new Set([0, 0.4, 0.8, 1.1].map((at) => signal(0, at, true))), new Set(["amber", "off"]));
 });
 
 test("bina yola taşmaz: köşesi çekilir, ortasından yol geçen ikiye ayrılır", () => {

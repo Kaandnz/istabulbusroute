@@ -4,7 +4,7 @@ import { buildModels } from "../alive/vehicles3d";
 import type { Mode } from "../types";
 import type { BoatSpec } from "./boat";
 import { vehicle } from "./cars";
-import type { VoiceId } from "./engine";
+import type { VoiceId } from "./records";
 import type { CarId } from "./garage";
 import type { RailSpec } from "./rail";
 import type { Ground } from "./shift";
