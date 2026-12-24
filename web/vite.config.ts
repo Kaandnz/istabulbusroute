@@ -18,8 +18,9 @@ function data(): Plugin {
     });
   return {
     name: "istanbul-veri",
-    configureServer: (server) => serve((path, handler) => server.middlewares.use(path, handler)),
-    configurePreviewServer: (server) => serve((path, handler) => server.middlewares.use(path, handler)),
+    // Dönen işlevi Vite sonradan çağırır; bu yüzden hiçbir şey dönmez.
+    configureServer: (server) => void serve((path, handler) => server.middlewares.use(path, handler)),
+    configurePreviewServer: (server) => void serve((path, handler) => server.middlewares.use(path, handler)),
   };
 }
 

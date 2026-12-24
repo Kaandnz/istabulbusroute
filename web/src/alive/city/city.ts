@@ -43,7 +43,7 @@ import {
   WATER_FRAGMENT,
   WATER_VERTEX,
 } from "./shaders";
-import type { CityTile, TileJob, WaterTile } from "./tile.worker";
+import type { CityTile, TileJob, WaterTile } from "./build";
 
 export const CITY_ZOOM = 14.2;
 /** Gölgeler ayrı geçişte ve önce çizilir; yoksa saydam oldukları için binaların üstüne binerler. */

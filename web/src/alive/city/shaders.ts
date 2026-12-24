@@ -1,6 +1,6 @@
 /** Şehrin, denizin ve gökyüzünün gölgelendiricileri. Renkler sRGB olarak hesaplanır. */
 
-const NOISE = `
+export const NOISE = `
 float hash21(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -45,7 +45,9 @@ varying vec3 vNormal; varying vec2 vUv; varying vec4 vTint; varying float vKind;
 uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uFog, uEye; uniform float uNight, uLit, uSnow, uReach, uGloom, uGolden; uniform vec2 uCenter;
 ${NOISE}
 void main() {
+#ifndef DRIVE
   if (vRise < 0.02) discard;
+#endif
   vec3 n = normalize(vNormal);
   float seed = vTint.a;
   vec3 base = vTint.rgb;
@@ -91,6 +93,58 @@ void main() {
     // Yanan pencere kendi rengini alır; üstüne binip beyazlamaz.
     glow = warm * (0.86 + 0.3 * hash21(id + 5.5));
     bright = window * on * detail + far;
+#ifdef DRIVE
+    // Yakından bakınca her pencerenin içi ayrıdır: perde, loş köşe
+    float sash = (1.0 - smoothstep(0.012, 0.012 + soft.x, abs(f.x - 0.5))) + (1.0 - smoothstep(0.012, 0.012 + soft.y, abs(f.y - 0.66)));
+    float still = window * detail * (1.0 - smoothstep(0.03, 0.12, w.x)) * step(0.5, id.y);
+    base = mix(base, base * (0.72 + 0.5 * smoothstep(0.25, 0.85, f.y + (f.x - 0.5) * 0.5)), still);
+    base = mix(base, vec3(0.86, 0.85, 0.82), clamp(sash, 0.0, 1.0) * still);
+    // Pencere altında denizlik
+    base = mix(base, base * 0.72, (1.0 - smoothstep(0.012, 0.03, abs(f.y - lo.y + 0.075))) * step(0.2, f.x) * step(f.x, 0.8) * step(0.5, id.y) * detail);
+    float veil = vnoise(vec2(f.x * 5.0 + id.x * 7.0, f.y * 1.6 + id.y * 5.0));
+    glow *= mix(1.0, 0.62 + 0.4 * veil - 0.16 * smoothstep(0.4, 0.8, f.y), detail);
+    // Kaldırımdan bakınca: vitrin, tabela, tente; dükkân yoksa apartman kapısı
+    float close = 1.0 - smoothstep(0.08, 0.3, w.x);
+    if (close > 0.0 && id.y < 0.5 && vUv.y < 3.45) {
+      float unit = floor(id.x / 2.0);
+      vec2 q = vec2((vUv.x - unit * 6.0) / 6.0, vUv.y);
+      vec2 aa = max(vec2(w.x * 0.5, w.y * 3.05), vec2(0.002, 0.01));
+      vec3 front = vTint.rgb * 0.94; float shine = 0.0;
+      if (shop > 0.5) {
+        float pick = hash21(vec2(unit + 3.0, seed * 19.0));
+        vec3 tone = pick < 0.2 ? vec3(0.66, 0.13, 0.12) : pick < 0.36 ? vec3(0.1, 0.27, 0.5) : pick < 0.5 ? vec3(0.09, 0.36, 0.27) : pick < 0.64 ? vec3(0.88, 0.62, 0.13) : pick < 0.8 ? vec3(0.17, 0.18, 0.2) : vec3(0.86, 0.84, 0.79);
+        float inner = smoothstep(0.03 - aa.x, 0.03 + aa.x, q.x) * (1.0 - smoothstep(0.97 - aa.x, 0.97 + aa.x, q.x));
+        float pane2 = inner * smoothstep(0.42 - aa.y, 0.42 + aa.y, q.y) * (1.0 - smoothstep(2.5 - aa.y, 2.5 + aa.y, q.y));
+        float bar = 1.0 - smoothstep(0.006, 0.006 + aa.x * 1.5, abs(fract(q.x * 3.0) - 0.5) > 0.48 ? 0.0 : 0.02);
+        // İçeride raflar ve ürünler, camda göğün eğik parıltısı
+        vec2 shelf = vec2(floor(q.x * 26.0), floor(q.y / 0.42)) + floor(seed * 90.0) + unit;
+        vec3 goods = 0.3 + 0.45 * vec3(hash21(shelf), hash21(shelf + 7.0), hash21(shelf + 13.0));
+        float stock = step(0.3, hash21(shelf + 21.0)) * step(q.y, 1.9) * step(0.2, fract(q.y / 0.42));
+        vec3 inside = mix(vec3(0.15, 0.16, 0.17), goods, stock * 0.5 * (1.0 - smoothstep(0.02, 0.09, w.x)));
+        float gleam = smoothstep(0.35, 0.5, fract(q.x * 0.9 + q.y * 0.32 + seed)) * smoothstep(0.75, 0.6, fract(q.x * 0.9 + q.y * 0.32 + seed));
+        front = mix(tone * 0.7, mix(inside, uHorizon, 0.16 + 0.16 * gleam) * (1.0 - bar * 0.5), pane2);
+        float board = inner * smoothstep(2.62 - aa.y, 2.62 + aa.y, q.y) * (1.0 - smoothstep(3.36 - aa.y, 3.36 + aa.y, q.y));
+        front = mix(front, tone, board);
+        // Çizgili tente bazı dükkânlarda
+        float cloth = step(0.62, hash21(vec2(unit, seed * 7.0))) * inner * step(2.2, q.y) * step(q.y, 2.62 - 0.03 * step(0.5, fract(q.x * 14.0)));
+        front = mix(front, mix(tone, vec3(0.95), step(0.5, fract(q.x * 14.0))), cloth);
+        shine = max(board * 0.75, pane2 * 0.8) * step(hash21(vec2(unit, seed * 5.0)), 0.3 + uLit * 1.3);
+        glow = mix(vec3(0.98, 0.82, 0.56) * mix(0.92, 0.4 + goods.r * 0.7, stock * 0.6), tone * 1.15 + 0.1, board);
+      } else {
+        float entry = step(0.6, hash21(vec2(id.x, seed * 31.0)));
+        vec2 d = abs(vec2((f.x - 0.5) * 3.0, vUv.y - 1.15));
+        float door = entry * (1.0 - smoothstep(0.62, 0.62 + aa.x * 6.0, d.x)) * (1.0 - smoothstep(1.15, 1.15 + aa.y, d.y));
+        float leaf = entry * (1.0 - smoothstep(0.52, 0.52 + aa.x * 6.0, d.x)) * (1.0 - smoothstep(1.05, 1.05 + aa.y, d.y));
+        front = mix(base, vec3(0.92, 0.9, 0.86), door);
+        front = mix(front, mix(vec3(0.27, 0.2, 0.15), vec3(0.18, 0.27, 0.3), step(0.5, seed)) * (0.8 + 0.3 * step(1.4, vUv.y)), leaf);
+        shine = bright * (1.0 - door);
+      }
+      // Su basmanı
+      front = mix(front, vec3(0.5, 0.48, 0.45), (1.0 - smoothstep(0.32 - aa.y, 0.32 + aa.y, vUv.y)) * 0.75);
+      base = mix(base, front, close);
+      bright = mix(bright, shine, close);
+    }
+#endif
   } else if (vKind < 1.5) {
     // Kiremit: eğim boyunca ince sıralar
     float slope = dot(vWorld.xy, normalize(n.xy + 1e-4));
@@ -111,8 +165,16 @@ void main() {
   // Sokak lambalarının duvarların dibine vuran ışığı
   color += base * vec3(1.0, 0.6, 0.26) * exp(-vWorld.z / 5.5) * uNight * uLit * 1.15 * (1.0 - up);
   color = mix(color, glow, clamp(bright, 0.0, 1.0) * dim);
+#ifdef DRIVE
+  // Araba sürerken: far ışığı ve ufka karışan pus
+  color += beam(base, vWorld, n);
+  // Güneş vuran açık cephe beyaza yanmaz.
+  color /= 1.0 + max(max(color.r, max(color.g, color.b)) - 0.84, 0.0);
+  color = hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor);
+#else
   float away = distance(vWorld.xy, uCenter) / uReach;
   color = mix(color, uFog, smoothstep(0.42, 1.0, away) * 0.72);
+#endif
   gl_FragColor = vec4(color, 1.0);
 }`;
 

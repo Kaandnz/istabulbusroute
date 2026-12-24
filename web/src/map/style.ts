@@ -61,6 +61,8 @@ export const ABOVE_WATER = "waterway";
 
 const NAME = ["coalesce", ["get", "name:tr"], ["get", "name"]];
 const SOURCE = "omt";
+/** Karoların güncel adresini veren belge. */
+export const PLANET = "https://tiles.openfreemap.org/planet";
 
 const zoomed = (...stops: number[]) => ["interpolate", ["exponential", 1.5], ["zoom"], ...stops];
 const linear = (...stops: number[]) => ["interpolate", ["linear"], ["zoom"], ...stops];
@@ -349,7 +351,7 @@ export function buildStyle(k: number): StyleSpecification {
     transition: { duration: 250, delay: 0 },
     sky: skyAt(k),
     sources: {
-      [SOURCE]: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
+      [SOURCE]: { type: "vector", url: PLANET },
       none: { type: "geojson", data: empty },
     },
     layers,

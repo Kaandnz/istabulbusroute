@@ -8,8 +8,8 @@ import { go } from "../route";
 import { Drawer } from "./Sheet";
 import { Icon } from "./ui";
 
-/** Saat çubuğunun üstünde yaşayan kedi. Oyunların ve şehir turunun tek kapısı odur. */
-export function Mascot(props: { onTour: () => void; onHint: () => void }) {
+/** Saat çubuğunun üstünde yaşayan kedi. Araba sürmenin, oyunların ve şehir turunun tek kapısı odur. */
+export function Mascot(props: { onDrive: () => void; onTour: () => void; onHint: () => void }) {
   useLang();
   const { cats, best } = useAlive();
   const phone = useLayout() !== "wide";
@@ -81,6 +81,13 @@ export function Mascot(props: { onTour: () => void; onHint: () => void }) {
   const all = cats.length >= STREET_CATS.length;
   const items = (
     <>
+      <button type="button" role="menuitem" onClick={pick(props.onDrive)}>
+        <Icon name="car" />
+        <span>
+          {t("Araba sür")}
+          <small>{t("Baktığın yerin sokaklarında direksiyona geç")}</small>
+        </span>
+      </button>
       <button type="button" role="menuitem" onClick={pick(() => go({ view: "game" }))}>
         <Icon name="quiz" />
         <span>
@@ -129,7 +136,7 @@ export function Mascot(props: { onTour: () => void; onHint: () => void }) {
         className="mascot-cat"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={t("Kedi: oyunlar ve şehir turu")}
+        aria-label={t("Kedi: araba sür, oyunlar ve şehir turu")}
         onClick={() => {
           life.current?.stroke();
           setOpen(!open);

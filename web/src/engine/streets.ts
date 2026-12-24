@@ -76,7 +76,7 @@ export function streetsOf(tile: VectorTile, x: number, y: number): Street[] {
 }
 
 /** Parçanın kare içinde kalan bölümü; girişte ve çıkışta kesildiyse işaretli. */
-function clip(ax: number, ay: number, bx: number, by: number, size: number): [number, number, number, number, boolean, boolean] | null {
+export function clip(ax: number, ay: number, bx: number, by: number, size: number): [number, number, number, number, boolean, boolean] | null {
   let [t0, t1] = [0, 1];
   const [dx, dy] = [bx - ax, by - ay];
   for (const [p, q] of [[-dx, ax], [dx, size - ax], [-dy, ay], [dy, size - ay]]) {

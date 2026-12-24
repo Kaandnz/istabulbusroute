@@ -31,7 +31,7 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 - [Rakamlarla](#rakamlarla)
 - [Neler yapabiliyor?](#neler-yapabiliyor)
   - [Yol tarifi](#yol-tarifi) · [Yoldayım](#yoldayım) · [Yolculuğu izle](#yolculuğu-izle) · [Hatlar ve duraklar](#hatlar-ve-duraklar) · [Mekân arama](#mekân-arama)
-  - [1 saatte nereye?](#1-saatte-nerelere-gidebilirim) · [Yaşayan şehir](#yaşayan-şehir) · [Gezi](#gezi) · [Durak ekranı](#durak-ekranı) · [Kedi](#kediyle-oyna)
+  - [1 saatte nereye?](#1-saatte-nerelere-gidebilirim) · [Yaşayan şehir](#yaşayan-şehir) · [Gezi](#gezi) · [Araba sür](#araba-sür) · [Durak ekranı](#durak-ekranı) · [Kedi](#kediyle-oyna)
 - [Telefonda](#telefonda)
 - [Kurulum](#kurulum)
 - [Nasıl çalışıyor?](#nasıl-çalışıyor)
@@ -173,6 +173,20 @@ Yakınlaşınca harita 3D şehre dönüşür: çatılı, pencereli binalar, ağa
 - **7 hazır rota:** "İstanbul'da ilk gün" gibi; yürüme süreleriyle, istersen havadan izlenir.
 - **Gezi pasaportu:** gördüğün yerleri damgala.
 
+### Araba sür
+
+<img src="docs/media/araba.webp" width="900" alt="Sarı taksi gün batımında Karaköy'de, tavanında kedi oturuyor">
+
+Baktığın yerin sokaklarında direksiyona geç: kediye dokun, *Araba sür* de. Kendi Three.js sahnesinde açılır.
+
+- **Gerçek sokaklar:** yollar, yönleri, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir; köprülerden de geçilir.
+- **Dört araç:** taksi, klasik, minibüs ve otobüs; hızları, ağırlıkları ve sesleri farklı.
+- **Trafik, park etmiş arabalar, gece farlar ve sokak lambaları.** Duvardan geçilmez, denize düşen yola geri döner.
+- **Klavye, oyun kolu ya da telefonda direksiyon ve pedallar.** Kaydırınca etrafa, düğmeyle arkana bakarsın.
+- Cihaz zorlanırsa önce çözünürlük, sonra görüş uzaklığı kendiliğinden kısılır.
+
+Şehir düzdür: tepeler yok, şehir içi üst geçitler yerden gider, tüneller çizilmez.
+
 ### Durak ekranı
 
 <img src="docs/media/tabela.webp" width="760" alt="Zincirlikuyu durağının LED tabelası">
@@ -183,6 +197,7 @@ Bir durağı tam ekran LED tabelaya çevirir. Bir ekranda ya da eski bir tablett
 
 Ekranın kenarında gezen kediye dokun:
 
+- **Araba sür:** baktığın yerin sokaklarında direksiyona geç.
 - **Hangi hat bu?** Rotaya bak, hattı bil.
 - **Şehir turu:** simge yapıların üstünden uç.
 - **Kedi avı:** 12 sokak kedisi şehre saklandı.
@@ -394,7 +409,8 @@ web/src/
   map/             harita, araçlar, yolculuk yönetmeni, video
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
-web/tests/         83 test: motor, arama, yürüyüş, takip, buluşma, gezi
+  drive/           araba sürme: zemin, fizik, trafik, kamera, göstergeler
+web/tests/         90 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
 yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca
@@ -435,6 +451,7 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 - Meet friends in the middle, take the scenic route, stop at a pharmacy on the way, or build your own day tour.
 - Search 74,000 places with no paid API and no key.
 - No server at all: routing and search run in your browser, and keep working offline.
+- Drive a taxi, minibus or bus through the real streets, in 3D.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.
 
 Vehicles are shown where the timetable says they should be, not at their live position. The interface is available in English: open the layers menu and choose *English*. To run it, follow [Kurulum](#kurulum).

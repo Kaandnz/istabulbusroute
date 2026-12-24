@@ -1,0 +1,618 @@
+.drive {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: hidden;
+  background: #101a21;
+  color: #fff;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  --edge-t: max(16px, env(safe-area-inset-top));
+  --edge-b: max(18px, env(safe-area-inset-bottom));
+  --edge-l: max(18px, env(safe-area-inset-left));
+  --edge-r: max(18px, env(safe-area-inset-right));
+  --glass: #0d161ccc;
+}
+.drive-view {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  transition: opacity 0.7s;
+}
+.drive-view:active {
+  cursor: grabbing;
+}
+.drive-view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.drive:is([data-stage="loading"], [data-stage="failed"]) .drive-view {
+  opacity: 0;
+}
+.drive .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.drive-exit {
+  position: absolute;
+  top: var(--edge-t);
+  left: var(--edge-l);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 16px 0 10px;
+  border-radius: 23px;
+  background: var(--glass);
+  font-weight: 600;
+}
+
+.drive-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px;
+  text-align: center;
+  font: 600 17px var(--sans);
+  pointer-events: none;
+}
+.drive-wait button {
+  pointer-events: auto;
+  height: 46px;
+  padding: 0 20px;
+  border-radius: 12px;
+  background: #ffc20e;
+  color: #1d1300;
+}
+/* Dönen tekerlek: jantı beş kollu */
+.drive-wheel {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 10px solid #06090b;
+  background:
+    radial-gradient(circle, #dfe5e8 0 5px, transparent 5.5px),
+    repeating-conic-gradient(#b7c0c5 0 20deg, #3b464c 20deg 72deg);
+  box-shadow: 0 0 0 2px #26323a;
+  animation: drive-wheel 0.9s linear infinite;
+}
+@keyframes drive-wheel {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* --- Araba seçimi --- */
+.drive-start {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--edge-b) + 14px);
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(620px, calc(100vw - 28px));
+  animation: drive-rise 0.55s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes drive-rise {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+.drive-cars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  width: 100%;
+  padding: 6px;
+  border-radius: 18px;
+  background: var(--glass);
+}
+.drive-cars button {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  padding: 11px 13px 10px;
+  border-radius: 13px;
+  text-align: left;
+}
+.drive-cars i {
+  width: 100%;
+  height: 5px;
+  margin-bottom: 7px;
+  border-radius: 3px;
+}
+.drive-cars b {
+  font: 600 16px var(--sans);
+}
+.drive-cars small {
+  color: #a9b8bf;
+}
+.drive-cars [aria-checked="true"] {
+  background: #ffffff;
+  color: #15252d;
+}
+.drive-cars [aria-checked="true"] small {
+  color: #566870;
+}
+.drive-go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: min(300px, 100%);
+  height: 58px;
+  border-radius: 16px;
+  background: #ffc20e;
+  color: #1d1300;
+  font: 600 20px var(--sans);
+}
+.drive-go .icon {
+  width: 27px;
+  height: 27px;
+}
+.drive-help {
+  font-size: 14px;
+  text-align: center;
+  text-shadow: 0 1px 6px #000000b3;
+}
+
+/* --- Göstergeler --- */
+.drive-top {
+  position: absolute;
+  top: var(--edge-t);
+  left: 50%;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 420px);
+}
+/* Sokak tabelası: mavi emaye, beyaz çerçeve */
+.drive-sign {
+  display: grid;
+  justify-items: center;
+  max-width: 100%;
+  padding: 7px 20px 8px;
+  border-radius: 7px;
+  background: #154a93;
+  box-shadow:
+    inset 0 0 0 2px #154a93,
+    inset 0 0 0 3.5px #ffffff,
+    0 4px 14px #0000004d;
+  font-family: var(--narrow);
+  animation: drive-sign 0.4s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+@keyframes drive-sign {
+  from {
+    opacity: 0;
+    transform: perspective(300px) rotateX(-70deg);
+  }
+}
+.drive-sign small {
+  font-size: 13px;
+  line-height: 1.15;
+  color: #cfe0f7;
+}
+.drive-sign b {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drive-goal {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: 100%;
+  height: 40px;
+  padding: 0 15px 0 11px;
+  border-radius: 20px;
+  background: var(--glass);
+  font: 500 15px var(--sans);
+}
+.drive-goal i {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  transition: rotate 0.12s linear;
+}
+.drive-goal svg:not(.icon) {
+  fill: #ffc20e;
+}
+.drive-goal span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drive-goal b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: #ffd766;
+}
+.drive-chart {
+  position: absolute;
+  left: var(--edge-l);
+  bottom: var(--edge-b);
+  width: 178px;
+}
+.drive-chart canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 3px #ffffffe6,
+    0 8px 24px #00000059;
+}
+.drive-chart i {
+  position: absolute;
+  left: 50%;
+  top: calc(178px * 0.62);
+  width: 18px;
+  height: 22px;
+  translate: -50% -50%;
+  background: #cf1f2e;
+  clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%);
+  filter: drop-shadow(0 0 2px #fff);
+}
+.drive-chart small {
+  position: absolute;
+  left: calc(100% + 8px);
+  bottom: 0;
+  font-size: 11px;
+  white-space: nowrap;
+  color: #ffffffcc;
+  text-shadow: 0 1px 4px #000000b3;
+}
+.drive-speed.led {
+  position: absolute;
+  right: var(--edge-r);
+  bottom: var(--edge-b);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 0;
+  padding: 12px 16px 12px 14px;
+  border-radius: 14px;
+}
+.drive-speed b {
+  min-width: 3ch;
+  font-size: 58px;
+  font-weight: 900;
+  line-height: 0.9;
+  text-align: right;
+}
+.drive-speed small {
+  font: 500 14px var(--sans);
+  color: #c89a3c;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.drive-tools {
+  position: absolute;
+  top: var(--edge-t);
+  right: var(--edge-r);
+  display: flex;
+  gap: 6px;
+}
+.drive-tools button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--glass);
+}
+@media (hover: hover) {
+  .drive :is(.drive-tools button, .drive-exit, .drive-goal):hover {
+    background: #22313a;
+  }
+  .drive-cars button:not([aria-checked="true"]):hover {
+    background: #ffffff1a;
+  }
+  .drive-go:hover {
+    background: #ffd04a;
+  }
+}
+.drive :focus-visible {
+  outline-color: #ffc20e;
+}
+.drive-near {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--edge-b) + 8px);
+  translate: -50% 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font: 600 25px var(--narrow);
+  white-space: nowrap;
+  text-shadow: 0 2px 12px #000000b3;
+  pointer-events: none;
+  animation: drive-near 5s ease both;
+}
+@keyframes drive-near {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  10%,
+  82% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.drive-near small {
+  font: 500 16px var(--sans);
+  color: #ffd766;
+}
+.drive-note {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  translate: -50% 0;
+  padding: 10px 20px;
+  border-radius: 22px;
+  background: var(--glass);
+  font: 600 18px var(--sans);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: drive-rise 0.3s ease both;
+}
+
+/* --- Hedef listesi --- */
+.drive-goals {
+  position: absolute;
+  top: var(--edge-t);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(400px, calc(100vw - 24px));
+  max-height: calc(100% - var(--edge-t) - var(--edge-b));
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: drive-rise 0.25s ease both;
+}
+.drive-goals header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 8px 6px 18px;
+}
+.drive-goals h2 {
+  font: 600 19px var(--sans);
+}
+.drive-goals header button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.drive-goals ul {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+.drive-goals li button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 18px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.drive-goals li small {
+  display: block;
+}
+.drive-goals li b {
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.drive-goals :is(li button:hover, li [aria-current]) {
+  background: var(--sunken);
+}
+.drive-free {
+  height: 52px;
+  border-top: 1px solid var(--line);
+  font-weight: 600;
+}
+
+/* --- Dokunmatik --- */
+.drive-steer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: min(46vw, 340px);
+  height: min(46vh, 300px);
+  touch-action: none;
+}
+.drive-steer i {
+  position: absolute;
+  left: calc(var(--edge-l) + 6px);
+  bottom: calc(var(--edge-b) + 8px);
+  width: 128px;
+  height: 128px;
+  opacity: 0.86;
+  filter: drop-shadow(0 2px 6px #00000080);
+}
+.drive-steer svg {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 8;
+  stroke-linecap: round;
+}
+.drive-pedals {
+  position: absolute;
+  right: var(--edge-r);
+  bottom: calc(var(--edge-b) + 8px);
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.drive-pedals button {
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--glass);
+  box-shadow: inset 0 0 0 2px #ffffff8c;
+  font: 600 16px var(--sans);
+  touch-action: none;
+}
+.drive-pedals [data-pedal="gas"] {
+  width: 76px;
+  height: 128px;
+  background: #ffc20ee6;
+  color: #1d1300;
+  box-shadow: none;
+}
+.drive-pedals [data-pedal="brake"] {
+  width: 76px;
+  height: 92px;
+}
+.drive-pedals [data-down] {
+  transform: scale(0.94);
+  filter: brightness(1.2);
+}
+.drive-side {
+  display: grid;
+  gap: 10px;
+}
+.drive-pedals .drive-side button {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+}
+/* Dokunmatikte alt kenar ellerin; göstergeler yukarı çıkar. */
+.drive[data-touch] .drive-chart {
+  top: calc(var(--edge-t) + 56px);
+  bottom: auto;
+  width: 104px;
+}
+.drive[data-touch] .drive-chart i {
+  top: calc(104px * 0.62);
+  width: 12px;
+  height: 15px;
+}
+.drive[data-touch] .drive-chart small {
+  left: 0;
+  bottom: -18px;
+  font-size: 10px;
+}
+/* Hız, arabayı örtmesin diye direksiyonun yanında durur. */
+.drive[data-touch] .drive-speed.led {
+  right: auto;
+  left: calc(var(--edge-l) + 152px);
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 10px;
+}
+.drive[data-touch] .drive-speed b {
+  font-size: 32px;
+}
+.drive[data-touch] .drive-speed small {
+  font-size: 12px;
+}
+.drive[data-touch] .drive-near {
+  bottom: calc(var(--edge-b) + 160px);
+}
+@media (max-width: 820px) {
+  .drive-exit {
+    width: 46px;
+    padding: 0;
+    justify-content: center;
+  }
+  .drive-exit span {
+    display: none;
+  }
+}
+@media (max-width: 620px) {
+  /* Dik telefon: tabela ortada, düğmeler sağda alt alta */
+  .drive-top {
+    max-width: calc(100vw - 136px);
+  }
+  .drive-sign {
+    padding: 6px 14px 7px;
+  }
+  .drive-sign b {
+    font-size: 17px;
+  }
+  .drive-goal {
+    font-size: 14px;
+  }
+  .drive-tools {
+    flex-direction: column;
+  }
+  .drive[data-touch] .drive-chart {
+    top: calc(var(--edge-t) + 112px);
+  }
+  /* Dik telefonda haritacığın altında */
+  .drive[data-touch] .drive-speed.led {
+    top: calc(var(--edge-t) + 244px);
+    bottom: auto;
+    left: var(--edge-l);
+  }
+  .drive[data-touch] .drive-near {
+    bottom: calc(var(--edge-b) + 160px);
+    font-size: 21px;
+  }
+  .drive-cars button {
+    padding: 9px 9px 8px;
+  }
+  .drive-cars b {
+    font-size: 15px;
+  }
+  .drive-steer i {
+    width: 118px;
+    height: 118px;
+  }
+}
+@media (max-width: 389px) {
+  .drive-steer i {
+    left: var(--edge-l);
+    width: 104px;
+    height: 104px;
+  }
+  .drive-pedals {
+    gap: 8px;
+  }
+  .drive-pedals :is([data-pedal="gas"], [data-pedal="brake"]) {
+    width: 66px;
+  }
+  .drive-pedals .drive-side button {
+    width: 46px;
+    height: 46px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drive-sign,
+  .drive-start,
+  .drive-note,
+  .drive-goals {
+    animation: none;
+  }
+}

@@ -13,6 +13,8 @@ export type Route =
   | { view: "reach"; at: LatLon | null; friends?: LatLon[]; meet?: boolean }
   | { view: "board"; id: number }
   | { view: "game" }
+  /** Araba sürme; `at` boşsa bilinen bir yerden başlar. */
+  | { view: "drive"; at: LatLon | null }
   /** `trail` boşsa bütün yerler. */
   | { view: "explore"; trail: string | null }
   /** `shared`: bağlantıyla gönderilen yolculuk. */
@@ -32,6 +34,7 @@ function parse(hash: string): Route {
   if (view === "erisim") return { view: "reach", at: point(a), friends: [b, ...more].flatMap((x) => point(x) ?? []).slice(0, 3), ...(b === "bulus" ? { meet: true } : {}) };
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "oyun") return { view: "game" };
+  if (view === "sur") return { view: "drive", at: point(a) };
   if (view === "gezi") return { view: "explore", trail: a || null };
   // Uygulama simgesine basılı tutunca: "Eve git", "İşe git".
   if (view === "git") return { view: "plan", from: null, to: null };
@@ -55,6 +58,8 @@ export function href(route: Route): string {
       return `#/ekran/${route.id}`;
     case "game":
       return "#/oyun";
+    case "drive":
+      return route.at ? `#/sur/${text(route.at)}` : "#/sur";
     case "explore":
       return route.trail ? `#/gezi/${encodeURIComponent(route.trail)}` : "#/gezi";
     case "plan":

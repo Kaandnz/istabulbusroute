@@ -60,6 +60,9 @@ import type { Around, Journey, LatLon, LineDetail, Meta, Pattern, Place, Plan, P
 
 /** Yeni ekranların kodu ilk açılışta inmez, kullanılınca iner. */
 const guide = later(() => import("./guide/Guide").then((m) => m.Guide));
+const drive = later(() => import("./drive/Drive").then((m) => m.Drive));
+/** Bakılan yer belli değilse sürüş Karaköy'den başlar. */
+const DRIVE_FROM: LatLon = { lat: 41.0225, lon: 28.9755 };
 
 type Loaded<T> = { key: string; value: T | null; error: "missing" | "failed" | null };
 
@@ -203,7 +206,9 @@ export function App() {
         ? "trail"
         : route.view === "board"
           ? "stop"
-          : route.view;
+          : route.view === "drive"
+            ? "home"
+            : route.view;
   const sheet = useSheet(
     sheetView,
     route.view === "plan" ? href(route) : route.view === "explore" ? (route.trail ?? "") : "id" in route ? String(route.id) : "",
@@ -530,14 +535,19 @@ export function App() {
     });
   };
 
+  const driving = route.view === "drive";
+  useEffect(() => {
+    if (map) map.asleep = driving;
+  }, [map, driving]);
   const inside = !(route.view === "home" || route.view === "plan" || (route.view === "explore" && !route.trail));
   const spot = route.view === "place" && place;
   // Sonuçlar ve ayrıntılar bütün ekranı kullanır; bölümler yalnız ana sayfalarda durur.
-  const tabbed = phone && !inside && (route.view !== "plan" || sheetView === "idle");
+  const tabbed = phone && !driving && !inside && (route.view !== "plan" || sheetView === "idle");
   // Kedi, okunacak bir şey varken ortalıkta dolaşmaz.
-  const roaming = lively && route.view !== "board" && layout !== "side" && (!phone || (!inside && sheetView !== "plan" && sheetView !== "ends"));
+  const roaming = lively && !driving && route.view !== "board" && layout !== "side" && (!phone || (!inside && sheetView !== "plan" && sheetView !== "ends"));
   const cat = roaming && (
     <Mascot
+      onDrive={() => go({ view: "drive", at: map?.focus ?? null })}
       onTour={() => {
         go({ view: "home" });
         // Ana ekran açılıp sahne şehre dönsün, tur ondan sonra kalksın.
@@ -653,7 +663,7 @@ export function App() {
           )
         ) : route.view === "game" ? (
           <GamePanel index={index} onQuiz={setQuiz} onPerfect={() => map?.celebrate(12)} />
-        ) : route.view === "board" ? null : (
+        ) : route.view === "board" || route.view === "drive" ? null : (
           <PlanPanel
             index={index}
             names={names}
@@ -719,6 +729,11 @@ export function App() {
       )}
       {layering && <Layers meta={phone ? meta : null} tilted={() => map?.tilt ?? false} onTilt={() => map?.toggleTilt()} onClose={() => setLayering(false)} />}
       {route.view === "board" && <Board stop={stop.value} />}
+      {driving && (
+        <Suspense fallback={null}>
+          <drive.Screen at={route.at ?? DRIVE_FROM} onClose={goBack} />
+        </Suspense>
+      )}
       {!phone && cat}
       {going && (
         <Suspense fallback={null}>

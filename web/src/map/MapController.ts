@@ -2016,8 +2016,18 @@ export class MapController {
 
   // --- Canlandırma ------------------------------------------------------------------
 
+  /** Araba sürerken harita durur: pil ve ekran kartı sürülen şehre kalır. */
+  asleep = false;
+  /** Bakılan yer; şehrin tamamına bakılıyorsa null. */
+  get focus(): LatLon | null {
+    if (this.map.getZoom() < 12.4) return null;
+    const { lat, lng } = this.map.getCenter();
+    return { lat, lon: lng };
+  }
+
   private loop = () => {
     this.frame = requestAnimationFrame(this.loop);
+    if (this.asleep) return;
     const t = clock.now();
     this.applyLight(daylight(t));
     this.tintSky();
