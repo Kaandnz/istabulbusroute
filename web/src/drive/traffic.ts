@@ -31,14 +31,19 @@ interface Mover {
   stun: number;
   stuck: number;
   stop: number;
+  /** Dar yolda karşıdan gelene yol verirken sağa çekilme, metre. */
+  yield: number;
+  /** Uzun tıkanınca kısa süre öteki arabalara bakmadan ilerler; kavşak kilitlenmez. */
+  bold: number;
+  idle: number;
 }
 
-const MIX: [Squad, number][] = [["araba", 0.5], ["taksi", 0.2], ["eski", 0.12], ["minibus", 0.1], ["otobus", 0.08]];
+const MIX: [Squad, number][] = [["araba", 0.44], ["taksi", 0.2], ["sahin", 0.1], ["broadway", 0.08], ["minibus", 0.1], ["otobus", 0.08]];
 const SQUADS = MIX.map(([s]) => s);
 const bend = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** Aynı modelin bir sürü kopyası; tek çizim. */
-class Herd {
+export class Herd {
   readonly mesh: InstancedMesh;
   private stops: InstancedBufferAttribute;
   constructor(body: BufferGeometry, material: ShaderMaterial, room: number) {
@@ -77,7 +82,7 @@ export class Traffic {
   readonly group = new Group();
   private movers: Mover[] = [];
   private herds: Record<Squad, Herd>;
-  private parked: Record<"araba" | "eski" | "taksi", Herd>;
+  private parked: Record<"araba" | "sahin" | "broadway" | "taksi", Herd>;
   private blobs: InstancedMesh;
   private sizes = {} as Record<Squad, { length: number; width: number }>;
   private paints = PAINTS.map(raw);
@@ -90,7 +95,7 @@ export class Traffic {
     const models = Object.fromEntries(SQUADS.map((s) => [s, trafficCar(s)])) as Record<Squad, ReturnType<typeof trafficCar>>;
     for (const s of SQUADS) this.sizes[s] = models[s];
     this.herds = Object.fromEntries(SQUADS.map((s) => [s, new Herd(models[s].body, car, room)])) as Record<Squad, Herd>;
-    this.parked = { araba: new Herd(models.araba.body, car, stall), eski: new Herd(models.eski.body, car, stall), taksi: new Herd(models.taksi.body, car, Math.ceil(stall / 6)) };
+    this.parked = { araba: new Herd(models.araba.body, car, stall), sahin: new Herd(models.sahin.body, car, stall), broadway: new Herd(models.broadway.body, car, stall), taksi: new Herd(models.taksi.body, car, Math.ceil(stall / 6)) };
     this.blobs = new InstancedMesh(new PlaneGeometry(1, 1), blob, room * SQUADS.length + stall);
     this.blobs.frustumCulled = false;
     this.blobs.renderOrder = 4;
@@ -104,7 +109,7 @@ export class Traffic {
   }
 
   /** Park edenler ara sıra, yakındakilerle yeniden doldurulur. */
-  park(terrain: Terrain, x: number, y: number, reach: number) {
+  park(terrain: Terrain, x: number, y: number, reach: number, covers: (x: number, y: number) => boolean) {
     for (const h of Object.values(this.parked)) h.mesh.count = 0;
     this.still = [];
     const found: [number, number, number, number, number][] = [];
@@ -114,14 +119,14 @@ export class Traffic {
       for (let i = 0; i < tile.parked.length; i += 4) {
         const [px, py] = [tile.parked[i] + cx, tile.parked[i + 1] + cy];
         const d = Math.hypot(px - x, py - y);
-        if (d < reach) found.push([d, px, py, tile.parked[i + 2], tile.parked[i + 3]]);
+        if (d < reach && !covers(px, py)) found.push([d, px, py, tile.parked[i + 2], tile.parked[i + 3]]);
       }
     }
     // Sığmazsa uzaktakiler eksik kalır.
     found.sort((a, b) => a[0] - b[0]);
     for (const [, px, py, a, seed] of found.slice(0, this.blobs.instanceMatrix.count - this.most)) {
       this.pose(this.m, px, py, 0.02, a);
-      const kind = seed < 0.76 ? "araba" : seed < 0.95 ? "eski" : "taksi";
+      const kind = seed < 0.68 ? "araba" : seed < 0.83 ? "sahin" : seed < 0.95 ? "broadway" : "taksi";
       this.parked[kind].put(this.m, kind === "taksi" ? raw("#ffc20e") : this.paints[Math.floor(seed * 977) % this.paints.length], 0);
       this.still.push(new Matrix4().copy(this.m).scale({ x: 5.3, y: 2.7, z: 1 } as never));
     }
@@ -148,7 +153,7 @@ export class Traffic {
       const m: Mover = {
         squad, ...this.sizes[squad], paint: squad === "taksi" ? raw("#ffc20e") : squad === "minibus" ? raw(Math.random() < 0.6 ? "#2f7fd0" : "#f1f2f0") : squad === "otobus" ? raw(["#d3222f", "#f0a81c", "#2f8f5b"][Math.floor(Math.random() * 3)]) : this.paints[Math.floor(Math.random() * this.paints.length)],
         tile, line: tile.segmentLine[segment], dir, segment, gone: 0, lane: Math.random(), eager: 0.78 + Math.random() * 0.36, speed: info.speed * 0.7,
-        x: at.x, y: at.y, z: 0, angle: dir > 0 ? at.angle : at.angle + Math.PI, ox: 0, oy: 0, stun: 0, stuck: 0, stop: 0,
+        x: at.x, y: at.y, z: 0, angle: dir > 0 ? at.angle : at.angle + Math.PI, ox: 0, oy: 0, stun: 0, stuck: 0, stop: 0, yield: 0, bold: 0, idle: 0,
       }; // prettier-ignore
       this.movers.push(m);
       return true;
@@ -173,7 +178,7 @@ export class Traffic {
     const t = Math.min(1, m.gone / l);
     const k = m.dir > 0 ? t : 1 - t;
     const [ux, uy] = [(dx / l) * m.dir, (dy / l) * m.dir];
-    const side = this.offset({ info, lane: m.lane });
+    const side = this.offset({ info, lane: m.lane }) + m.yield;
     return { x: m.tile.corner[0] + s[i] + dx * k + uy * side, y: m.tile.corner[1] + s[i + 1] + dy * k - ux * side, angle: Math.atan2(uy, ux), left: l - m.gone };
   }
 
@@ -224,8 +229,15 @@ export class Traffic {
         const room = ahead - (m.length + length) / 2;
         if (room < gap) [gap, lead] = [room, speed * Math.cos(heading - m.angle)];
       };
-      if (m.stuck < 5) for (const o of this.movers) if (o !== m) see(o.x, o.y, o.z, o.angle, o.speed, o.length, 1.7);
+      if (m.stuck > 4) [m.bold, m.stuck] = [3.5, 0];
+      m.bold = Math.max(0, m.bold - dt);
+      if (!m.bold) for (const o of this.movers) if (o !== m) see(o.x, o.y, o.z, o.angle, o.speed, o.length, 1.7);
+      const clear = gap;
       see(p.x, p.y, p.z, p.heading, p.speed, p.length, 1.9);
+      // Burun buruna gelince kenara çekilir, sürücü geçer.
+      const facing = gap < clear && Math.cos(p.heading - m.angle) < -0.4 && gap < 26;
+      m.yield += ((facing || (m.yield > 0.4 && d < 24) ? 2.5 : 0) - m.yield) * (1 - Math.exp(-dt * 1.7));
+      if (facing && m.yield > 1.4) [gap, lead] = [Math.max(gap, 9), 0];
       let goal = info.speed * m.eager;
       // Viraja ve yol sonuna yavaşlayarak girer.
       const here = this.spot(m);
@@ -239,7 +251,8 @@ export class Traffic {
       m.speed += Math.min(rate * dt, Math.max(-rate * dt, goal - m.speed));
       m.stop += ((before - m.speed > 1.2 * dt || m.speed < 0.4 ? 1 : 0) - m.stop) * Math.min(1, dt * 10);
       m.stuck = m.speed < 0.4 && !m.stun ? m.stuck + dt : Math.max(0, m.stuck - dt * 2);
-      if (m.stuck > 14 && d > 60) return false;
+      m.idle = m.speed < 0.4 ? m.idle + dt : 0;
+      if (m.idle > 11 && d > 45) return false;
 
       m.gone += m.speed * dt;
       for (let guard = 0; guard < 6; guard++) {

@@ -13,8 +13,8 @@ export type Route =
   | { view: "reach"; at: LatLon | null; friends?: LatLon[]; meet?: boolean }
   | { view: "board"; id: number }
   | { view: "game" }
-  /** Araba sürme; `at` boşsa bilinen bir yerden başlar. */
-  | { view: "drive"; at: LatLon | null }
+  /** Sürüş; `at` boşsa bilinen bir yerden başlar. `to`: kendin sürerek gidilecek yer, `duty`: görev alınan hat. */
+  | { view: "drive"; at: LatLon | null; to?: LatLon | null; duty?: { line: string; pattern: number | null } }
   /** `trail` boşsa bütün yerler. */
   | { view: "explore"; trail: string | null }
   /** `shared`: bağlantıyla gönderilen yolculuk. */
@@ -34,7 +34,8 @@ function parse(hash: string): Route {
   if (view === "erisim") return { view: "reach", at: point(a), friends: [b, ...more].flatMap((x) => point(x) ?? []).slice(0, 3), ...(b === "bulus" ? { meet: true } : {}) };
   if (view === "ekran" && Number(a)) return { view: "board", id: Number(a) };
   if (view === "oyun") return { view: "game" };
-  if (view === "sur") return { view: "drive", at: point(a) };
+  if (view === "sur" && a === "hat" && b) return { view: "drive", at: null, duty: { line: b, pattern: more[0] ? Number(more[0]) : null } };
+  if (view === "sur") return { view: "drive", at: point(a), to: point(b) };
   if (view === "gezi") return { view: "explore", trail: a || null };
   // Uygulama simgesine basılı tutunca: "Eve git", "İşe git".
   if (view === "git") return { view: "plan", from: null, to: null };
@@ -59,7 +60,8 @@ export function href(route: Route): string {
     case "game":
       return "#/oyun";
     case "drive":
-      return route.at ? `#/sur/${text(route.at)}` : "#/sur";
+      if (route.duty) return `#/sur/hat/${encodeURIComponent(route.duty.line)}${route.duty.pattern != null ? `/${route.duty.pattern}` : ""}`;
+      return route.at || route.to ? `#/sur/${text(route.at)}${route.to ? `/${text(route.to)}` : ""}` : "#/sur";
     case "explore":
       return route.trail ? `#/gezi/${encodeURIComponent(route.trail)}` : "#/gezi";
     case "plan":

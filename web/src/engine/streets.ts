@@ -21,13 +21,15 @@ export interface Street {
   /** Köprü ve alt geçit, üstünden geçtiği sokağa bağlanmaz. */
   level: number;
   steps: boolean;
+  /** Yalnız çizildiği yönde gidilir; arabayla yol bulurken. */
+  oneway?: boolean;
 }
 
 const ZOOM = 14;
 const MX = 84_000;
 const MY = 110_996;
-const toXY = (p: LatLon): [number, number] => [(p.lon - 29) * MX, (p.lat - 41) * MY];
-const toLonLat = (x: number, y: number): [number, number] => [29 + x / MX, 41 + y / MY];
+export const toXY = (p: LatLon): [number, number] => [(p.lon - 29) * MX, (p.lat - 41) * MY];
+export const toLonLat = (x: number, y: number): [number, number] => [29 + x / MX, 41 + y / MY];
 
 /** Yaya için yolun bedeli; listede olmayan yola girilmez. */
 const COST: Record<string, number> = { path: 1, minor: 1, service: 1.08, track: 1.15, tertiary: 1.05, secondary: 1.12, primary: 1.2, trunk: 1.9 };
@@ -102,6 +104,7 @@ export class StreetGraph {
   private long: number[] = [];
   private cost: number[] = [];
   private stepped: boolean[] = [];
+  private single: boolean[] = [];
   private first!: Uint32Array;
   private links!: Uint32Array;
   private cells = new Map<number, number[]>();
@@ -198,7 +201,7 @@ export class StreetGraph {
 
     // 3. Kenarlar
     parts.forEach((p, i) => {
-      const { cost, steps } = streets[p.street];
+      const { cost, steps, oneway } = streets[p.street];
       const chain = [p.a, ...(splits.get(i) ?? []).sort((s, t) => s.at - t.at).map((s) => s.n), p.b];
       for (let k = 1; k < chain.length; k++) {
         if (chain[k] === chain[k - 1]) continue;
@@ -207,6 +210,7 @@ export class StreetGraph {
         this.long.push(Math.hypot(x[chain[k]] - x[chain[k - 1]], y[chain[k]] - y[chain[k - 1]]));
         this.cost.push(cost);
         this.stepped.push(steps);
+        this.single.push(!!oneway);
       }
     });
     const count = new Uint32Array(x.length + 1);
@@ -280,6 +284,117 @@ export class StreetGraph {
       if (((best as { d: number } | null)?.d ?? Infinity) < r * CELL) break;
     }
     return best;
+  }
+
+  /**
+   * Arabayla en çabuk yol; tek yönler tutulur, `cost` metre başına saniyedir. `heading`: arabanın baktığı
+   * yön (doğudan, radyan); verilirse geri dönüp ters yöne çıkmak pahalı sayılır.
+   */
+  drive(from: LatLon, to: LatLon, heading: number | null, reach = 160): { path: [number, number][]; distance: number; seconds: number } | null {
+    const { a, b, x, y, long, cost, single } = this;
+    const near = (p: LatLon, most: number) => {
+      const [px, py] = toXY(p);
+      const found: { e: number; t: number; d: number }[] = [];
+      const n = Math.ceil(most / CELL);
+      const seen = new Set<number>();
+      const [cx, cy] = [Math.floor(px / CELL), Math.floor(py / CELL)];
+      for (let dx = -n; dx <= n; dx++)
+        for (let dy = -n; dy <= n; dy++)
+          for (const e of this.cells.get(this.key(cx + dx, cy + dy)) ?? []) {
+            if (seen.has(e) || this.island[a[e]] !== this.mainland) continue;
+            seen.add(e);
+            const [t, d] = this.foot(px, py, a[e], b[e]);
+            if (d < most) found.push({ e, t, d });
+          }
+      return found.sort((p1, p2) => p1.d - p2.d).slice(0, 12);
+    };
+    const starts = near(from, reach);
+    const ends = near(to, Math.max(reach, 260));
+    if (!starts.length || !ends.length) return null;
+    const best = new Float64Array(x.length).fill(Infinity);
+    const via = new Int32Array(x.length).fill(-1);
+    /** Yola hangi parçadan ve nereden girildi. */
+    const entry = new Map<number, { e: number; t: number }>();
+    const heap: [number, number][] = [];
+    const [gx, gy] = toXY(to);
+    const quickest = 1 / 27;
+    const push = (d: number, n: number) => {
+      const key = d + Math.hypot(x[n] - gx, y[n] - gy) * quickest;
+      let i = heap.push([key, n]) - 1;
+      while (i > 0) {
+        const up = (i - 1) >> 1;
+        if (heap[up][0] <= heap[i][0]) break;
+        [heap[up], heap[i]] = [heap[i], heap[up]];
+        i = up;
+      }
+    };
+    const pop = () => {
+      const top = heap[0];
+      const last = heap.pop()!;
+      if (!heap.length) return top;
+      heap[0] = last;
+      for (let i = 0; ; ) {
+        const [l, r] = [i * 2 + 1, i * 2 + 2];
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) return top;
+        [heap[m], heap[i]] = [heap[i], heap[m]];
+        i = m;
+      }
+    };
+    for (const s of starts) {
+      const way = Math.atan2(y[b[s.e]] - y[a[s.e]], x[b[s.e]] - x[a[s.e]]);
+      for (const [node, part, turn] of [[b[s.e], 1 - s.t, way], [a[s.e], s.t, way + Math.PI]] as const) {
+        if (node === a[s.e] && single[s.e]) continue;
+        const against = heading === null ? 0 : (1 - Math.cos(turn - heading)) * 14;
+        const d = s.d / 4 + part * long[s.e] * cost[s.e] + against;
+        if (d < best[node]) {
+          best[node] = d;
+          entry.set(node, s);
+          push(d, node);
+        }
+      }
+    }
+    const goals = new Map<number, { e: number; t: number; extra: number }[]>();
+    for (const g of ends)
+      for (const [node, part] of [[a[g.e], g.t], [b[g.e], 1 - g.t]] as const) {
+        if (node === b[g.e] && single[g.e]) continue;
+        goals.set(node, [...(goals.get(node) ?? []), { e: g.e, t: g.t, extra: part * long[g.e] * cost[g.e] + g.d / 1.4 }]);
+      }
+    let done: { node: number; e: number; t: number; total: number } | null = null;
+    while (heap.length) {
+      const [key, n] = pop();
+      if (done && key >= done.total) break;
+      if (key > best[n] + Math.hypot(x[n] - gx, y[n] - gy) * quickest + 1e-6) continue;
+      for (const g of goals.get(n) ?? []) if (best[n] + g.extra < (done?.total ?? Infinity)) done = { node: n, e: g.e, t: g.t, total: best[n] + g.extra };
+      for (let k = this.first[n]; k < this.first[n + 1]; k++) {
+        const e = this.links[k];
+        if (single[e] && b[e] === n) continue;
+        const m = a[e] === n ? b[e] : a[e];
+        const next = best[n] + long[e] * cost[e] + 0.6;
+        if (next < best[m]) {
+          best[m] = next;
+          via[m] = n;
+          entry.delete(m);
+          push(next, m);
+        }
+      }
+    }
+    if (!done) return null;
+    const spot = (e: number, t: number): [number, number] => [x[a[e]] + (x[b[e]] - x[a[e]]) * t, y[a[e]] + (y[b[e]] - y[a[e]]) * t];
+    const points: [number, number][] = [spot(done.e, done.t)];
+    let n = done.node;
+    for (; n >= 0; n = via[n]) {
+      points.push([x[n], y[n]]);
+      if (entry.has(n) && via[n] < 0) break;
+    }
+    const first = entry.get(n);
+    if (first) points.push(spot(first.e, first.t));
+    points.reverse();
+    const clean = points.filter((p, i) => !i || Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) > 0.5);
+    const distance = clean.reduce((sum, p, i) => sum + (i ? Math.hypot(p[0] - clean[i - 1][0], p[1] - clean[i - 1][1]) : 0), 0);
+    return { path: clean.map(([px, py]) => toLonLat(px, py)), distance: Math.round(distance), seconds: Math.round(best[done.node]) };
   }
 
   /** Bir yerden birçok yere en kısa yürüyüş. Bulunamayan için null. */

@@ -266,7 +266,7 @@ void main() {
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), max(stone, foam * 0.6));
 }`;
 
-/** Arabalar. `aKind`: 0 mat, 1 boya, 2 cam, 3 far, 4 stop, 5 iç ışık, 6 taksi levhası. */
+/** Arabalar. `aKind`: 0 mat, 1 boya, 2 cam, 3 far, 4 stop, 5 iç ışık, 6 levha ve sinyal, 7 krom. */
 export const CAR_VERTEX = `
 attribute vec3 color; attribute float aKind; varying vec3 vNormal, vWorld, vColor; varying float vKind, vStop;
 #ifdef USE_INSTANCING
@@ -316,6 +316,7 @@ void main() {
   else if (abs(vKind - 4.0) < 0.5) color = mix(color * 0.8, vec3(1.0, 0.16, 0.1), max(uNight * 0.62, vStop));
   else if (abs(vKind - 5.0) < 0.5) color = mix(vColor, vec3(1.0, 0.86, 0.6), 0.5) * 0.92;
   else if (abs(vKind - 6.0) < 0.5) color = mix(color, vColor * 1.08, uNight);
+  else if (vKind > 6.5) color = around * mix(vec3(1.0), vColor, 0.45) * (0.72 + 0.4 * n.z) + uSunColor * shine * 1.2 + base * light * 0.16;
   else color += uSunColor * shine * 0.12;
   if (uSelf < 0.5) color += beam(base, vWorld, n);
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
@@ -433,4 +434,116 @@ void main() {
   vec3 color = base * (uAmbient * 0.85 + uSunColor * max(dot(n, uSun), 0.0) * 0.6);
   color = mix(color, base * 1.02, uNight * 0.82) + beam(base, vWorld, n);
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
+}`;
+
+/** Rota şeridi: gidiş yönüne akan oklar. */
+export const RIBBON_VERTEX = `
+attribute vec2 aLine; varying vec2 vLine; varying vec3 vWorld;
+void main() { vec4 world = modelMatrix * vec4(position, 1.0); vLine = aLine; vWorld = world.xyz; gl_Position = projectionMatrix * viewMatrix * world; }`;
+export const RIBBON_FRAGMENT = `
+varying vec2 vLine; varying vec3 vWorld; uniform vec3 uTone; uniform float uTime, uFrom, uNight;
+void main() {
+  float ahead = vLine.y - uFrom;
+  float side = abs(vLine.x);
+  // Ok başı: kenarlar geride, orta önde
+  float beat = fract((vLine.y + side * 1.5) / 7.0 - uTime * 0.9);
+  float arrow = smoothstep(0.0, 0.08, beat) * smoothstep(0.42, 0.34, beat);
+  float edge = smoothstep(1.0, 0.86, side);
+  float a = edge * (0.46 + 0.5 * arrow) * smoothstep(3.0, 14.0, ahead) * (1.0 - smoothstep(190.0, 300.0, ahead));
+  // Koyu hat renkleri asfaltta kaybolmasın
+  vec3 lit = mix(uTone, vec3(1.0), 0.16 + 0.3 * (1.0 - max(uTone.r, max(uTone.g, uTone.b))));
+  gl_FragColor = vec4(mix(lit, vec3(1.0), arrow * 0.5) * (1.0 - uNight * 0.1), a * 0.92);
+}`;
+/** Sıradaki durağın göğe uzanan ışığı. */
+export const BEAM_VERTEX = `
+varying float vUp, vFade; uniform vec3 uEye;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vUp = position.z;
+  vFade = smoothstep(9.0, 40.0, distance(world.xy, uEye.xy));
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+export const BEAM_FRAGMENT = `
+varying float vUp, vFade; uniform vec3 uTone; uniform float uNight, uTime;
+void main() {
+  float a = pow(1.0 - vUp, 1.7) * (0.42 + 0.08 * sin(uTime * 3.0 - vUp * 14.0)) * vFade;
+  gl_FragColor = vec4(uTone * a * mix(1.15, 0.8, uNight), 0.0);
+}`;
+/** Durak cebi: çerçeve ve içeri akan çizgiler. */
+export const PAD_VERTEX = `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+export const PAD_FRAGMENT = `
+varying vec2 vUv; uniform vec3 uTone; uniform vec2 uSize; uniform float uTime;
+void main() {
+  vec2 p = vUv * uSize, q = min(p, uSize - p);
+  float rim = 1.0 - smoothstep(0.13, 0.2, min(q.x, q.y));
+  float bars = smoothstep(0.55, 0.6, fract((p.x + p.y) * 0.42 - uTime * 0.35));
+  gl_FragColor = vec4(mix(uTone, vec3(1.0), rim * 0.4), max(rim * 0.95, bars * 0.36 + 0.14));
+}`;
+
+export const TUNNEL_VERTEX = `
+attribute vec4 aInfo; varying vec4 vInfo; varying vec3 vWorld;
+void main() { vec4 world = modelMatrix * vec4(position, 1.0); vInfo = aInfo; vWorld = world.xyz; gl_Position = projectionMatrix * viewMatrix * world; }`;
+/** Tünelin kendi ışığı vardır: yirmi dört metrede bir lamba, istasyonda aydınlık salon. */
+export const TUNNEL_FRAGMENT = `
+varying vec4 vInfo; varying vec3 vWorld; uniform vec3 uTone, uEye; uniform vec4 uBeam;
+${NOISE}
+void main() {
+  float kind = floor(vInfo.z + 0.5), along = vInfo.y, hall = vInfo.w;
+  float w = max(fwidth(along), 0.001);
+  float mid = 1.0 - smoothstep(0.3, 1.4, w);
+  vec3 base; float shine = 0.0;
+  if (kind < 0.5) {
+    // Beton halkalar, kablolar, akan izler
+    base = vec3(0.5, 0.49, 0.47) * (0.86 + 0.24 * vnoise(vWorld.xy * 0.9 + vWorld.z * 1.7));
+    float ring = 1.0 - smoothstep(0.02, 0.06 + w, abs(fract(along / 1.5) - 0.5) * 1.5 - 0.68);
+    base *= mix(1.0, 0.8 + 0.2 * ring, mid);
+    if (hall < 0.5 && vInfo.x > 1.2 && vInfo.x < 2.6) base = mix(base, vec3(0.13), smoothstep(0.4, 0.5, fract(vInfo.x * 5.0)) * 0.8);
+  } else if (kind < 1.5) {
+    base = vec3(0.3, 0.285, 0.27) * (0.7 + 0.5 * vnoise(vWorld.xy * 5.0));
+    float sleeper = step(abs(fract(along / 0.75) - 0.5), 0.17) * step(abs(vInfo.x), 1.3);
+    base = mix(base, vec3(0.5, 0.48, 0.45), sleeper * mid);
+  } else if (kind < 2.5) { base = vec3(0.72, 0.74, 0.76); shine = 0.5; }
+  else if (kind < 3.5) {
+    vec2 tile = vec2(along, vInfo.x) / 0.6;
+    vec2 q = abs(fract(tile) - 0.5);
+    base = vec3(0.7, 0.69, 0.66) * (0.94 + 0.1 * hash21(floor(tile))) * (1.0 - 0.18 * mid * smoothstep(0.45, 0.49, max(q.x, q.y)));
+  } else if (kind < 4.5) base = vec3(0.93, 0.76, 0.16);
+  else if (kind < 5.5) {
+    // İstasyon duvarı: açık karo, hattın renginde kuşak
+    vec2 tile = vec2(along / 0.5, vInfo.x / 0.5);
+    vec2 q = abs(fract(tile) - 0.5);
+    base = vec3(0.86, 0.86, 0.84) * (1.0 - 0.14 * mid * smoothstep(0.44, 0.49, max(q.x, q.y)));
+    base = mix(base, uTone, smoothstep(4.02, 4.06, vInfo.x) * (1.0 - smoothstep(4.5, 4.54, vInfo.x)));
+  } else if (kind < 6.5) { gl_FragColor = vec4(1.0, 0.97, 0.88, 1.0); return; }
+  else base = vec3(0.62, 0.62, 0.6) * (1.0 - 0.1 * step(0.94, fract(along / 3.0)));
+  float lamp = abs(fract((along - 9.0) / 24.0 + 0.5) - 0.5) * 24.0;
+  vec3 light = hall > 0.5 ? vec3(0.86, 0.87, 0.88) * (0.88 + 0.12 * cos(along * 0.7)) : vec3(1.0, 0.88, 0.68) * (0.1 + 0.62 * exp(-lamp * lamp / 34.0));
+  vec2 d = vWorld.xy - uBeam.xy;
+  float ahead = dot(d, uBeam.zw);
+  light += vec3(1.0, 0.95, 0.84) * smoothstep(0.0, 6.0, ahead) * exp(-ahead / 42.0) * mix(0.75, 0.1, hall);
+  vec3 color = base * light + shine * 0.12 * light;
+  float far = distance(vWorld, uEye);
+  gl_FragColor = vec4(mix(color, vec3(0.03, 0.032, 0.036), 1.0 - exp(-pow(far / 230.0, 1.6))), 1.0);
+}`;
+export const TUNNEL_SIGN_FRAGMENT = `
+varying vec2 vUv; varying vec3 vWorld, vNormal; uniform sampler2D uMap; uniform vec3 uEye;
+void main() {
+  float far = distance(vWorld, uEye);
+  gl_FragColor = vec4(mix(texture2D(uMap, vUv).rgb, vec3(0.03, 0.032, 0.036), 1.0 - exp(-pow(far / 230.0, 1.6))), 1.0);
+}`;
+
+export const WAKE_VERTEX = `
+attribute vec3 aFoam; varying vec3 vFoam; varying vec3 vWorld;
+void main() { vec4 world = modelMatrix * vec4(position, 1.0); vFoam = aFoam; vWorld = world.xyz; gl_Position = projectionMatrix * viewMatrix * world; }`;
+export const WAKE_FRAGMENT = `
+varying vec3 vFoam, vWorld; uniform vec3 uAmbient, uSunColor; uniform float uTime;
+${NOISE}
+void main() {
+  float side = abs(vFoam.x);
+  float froth = vnoise(vWorld.xy * 0.9 + uTime * 0.15) * 0.6 + vnoise(vWorld.xy * 2.7 - uTime * 0.2) * 0.4;
+  float rim = smoothstep(0.55, 0.92, side) * smoothstep(1.0, 0.94, side);
+  float a = clamp((smoothstep(0.75, 0.1, side) * 0.75 + rim) * smoothstep(0.62 - vFoam.z * 0.5, 0.95, froth + vFoam.z * 0.32), 0.0, 1.0) * vFoam.z;
+  gl_FragColor = vec4(uAmbient * 0.95 + uSunColor * 0.12, a * 0.85);
 }`;

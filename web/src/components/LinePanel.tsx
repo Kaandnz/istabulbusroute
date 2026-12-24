@@ -38,6 +38,8 @@ export function LinePanel(props: {
   notice: LineNotice | undefined;
   /** O an yolda araç varsa haritada binilir. */
   onRide: (() => void) | null;
+  /** Hattı kendin sür. */
+  onDrive: () => void;
 }) {
   const { line, pattern, notice } = props;
   useLang();
@@ -77,6 +79,10 @@ export function LinePanel(props: {
               {t(group === "ferry" ? "Vapura bin" : group === "rail" ? "Trene bin" : "Araca bin")}
             </button>
           )}
+          <button type="button" className="ride-self" onClick={props.onDrive}>
+            <Icon name="wheel" />
+            {t(group === "ferry" ? "Kaptan ol" : group === "rail" ? "Makinist ol" : "Şoför ol")}
+          </button>
         </SaveBar>
         {directions.length > 1 && (
           <div className="directions" role="group" aria-label={t("Yön")}>

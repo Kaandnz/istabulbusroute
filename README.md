@@ -31,7 +31,7 @@ Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin
 - [Rakamlarla](#rakamlarla)
 - [Neler yapabiliyor?](#neler-yapabiliyor)
   - [Yol tarifi](#yol-tarifi) · [Yoldayım](#yoldayım) · [Yolculuğu izle](#yolculuğu-izle) · [Hatlar ve duraklar](#hatlar-ve-duraklar) · [Mekân arama](#mekân-arama)
-  - [1 saatte nereye?](#1-saatte-nerelere-gidebilirim) · [Yaşayan şehir](#yaşayan-şehir) · [Gezi](#gezi) · [Araba sür](#araba-sür) · [Durak ekranı](#durak-ekranı) · [Kedi](#kediyle-oyna)
+  - [1 saatte nereye?](#1-saatte-nerelere-gidebilirim) · [Yaşayan şehir](#yaşayan-şehir) · [Gezi](#gezi) · [Araba sür](#araba-sür) · [Şoför ol](#şoför-ol) · [Durak ekranı](#durak-ekranı) · [Kedi](#kediyle-oyna)
 - [Telefonda](#telefonda)
 - [Kurulum](#kurulum)
 - [Nasıl çalışıyor?](#nasıl-çalışıyor)
@@ -175,17 +175,27 @@ Yakınlaşınca harita 3D şehre dönüşür: çatılı, pencereli binalar, ağa
 
 ### Araba sür
 
-<img src="docs/media/araba.webp" width="900" alt="Sarı taksi gün batımında Karaköy'de, tavanında kedi oturuyor">
+<img src="docs/media/araba.webp" width="900" alt="Kırmızı '69 Mustang Taksim'de rota şeridini izliyor, tavanında kedi oturuyor">
 
-Baktığın yerin sokaklarında direksiyona geç: kediye dokun, *Araba sür* de. Kendi Three.js sahnesinde açılır.
+Kediye dokun, *Direksiyona geç* de; ya da yol tarifinde **Kendin sür**'e bas, oraya arabayla sen git.
 
-- **Gerçek sokaklar:** yollar, yönleri, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir; köprülerden de geçilir.
-- **Dört araç:** taksi, klasik, minibüs ve otobüs; hızları, ağırlıkları ve sesleri farklı.
-- **Trafik, park etmiş arabalar, gece farlar ve sokak lambaları.** Duvardan geçilmez, denize düşen yola geri döner.
+- **Dokuz araç:** Charger '69, Mustang '69, Şahin, Accord CA3, Broadway, Tesla, taksi, minibüs, otobüs. Her birinin vitesi, torku ve yol tutuşu ayrı: Charger gazla kayar, Tesla anında fırlar.
+- **Her motorun kendi sesi:** silindirler kendi ateşleme sırasıyla tarayıcıda üretilir; ses dosyası yoktur.
+- **Yoldan rota:** tek yönleri bilir, dönüşü tabelada ve sesle söyler, saparsan yenisini bulur.
+- **Gerçek sokaklar:** yollar, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir. Trafik, park etmiş arabalar, gece farlar vardır.
 - **Klavye, oyun kolu ya da telefonda direksiyon ve pedallar.** Kaydırınca etrafa, düğmeyle arkana bakarsın.
-- Cihaz zorlanırsa önce çözünürlük, sonra görüş uzaklığı kendiliğinden kısılır.
 
-Şehir düzdür: tepeler yok, şehir içi üst geçitler yerden gider, tüneller çizilmez.
+Şehir düzdür: tepeler yok, şehir içi üst geçitler yerden gider, uzun tüneller çizilmez.
+
+### Şoför ol
+
+<img src="docs/media/gorev.webp" width="900" alt="T1 tramvayı Karaköy'den Galata Köprüsü'ne çıkıyor">
+
+Hat sayfasında **Şoför ol**, **Makinist ol** ya da **Kaptan ol** de; gerçek hattı durak durak sen sür.
+
+- **On araç türü:** otobüs, körüklü metrobüs, minibüs, dolmuş, tramvay, metro, Marmaray, füniküler, teleferik ve vapur.
+- **Gerçek güzergâh:** duraklar ve süre tarifeden gelir. Metro tünelden gider, Marmaray Boğaz'ın altından geçer, vapur iskeleye yanaşır.
+- **Karne:** taşıdığın yolcu, rahatlıkları, tarifeye göre farkın ve kaçan duraklar. Yıldız topladıkça çıraklıktan ustalığa geçersin.
 
 ### Durak ekranı
 
@@ -197,7 +207,7 @@ Bir durağı tam ekran LED tabelaya çevirir. Bir ekranda ya da eski bir tablett
 
 Ekranın kenarında gezen kediye dokun:
 
-- **Araba sür:** baktığın yerin sokaklarında direksiyona geç.
+- **Direksiyona geç:** araba sür ya da bir hatta görev al.
 - **Hangi hat bu?** Rotaya bak, hattı bil.
 - **Şehir turu:** simge yapıların üstünden uç.
 - **Kedi avı:** 12 sokak kedisi şehre saklandı.
@@ -409,8 +419,8 @@ web/src/
   map/             harita, araçlar, yolculuk yönetmeni, video
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
-  drive/           araba sürme: zemin, fizik, trafik, kamera, göstergeler
-web/tests/         90 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
+  drive/           sürüş: zemin, fizik, motor sesi, trafik, rota, görevler
+web/tests/         100 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
 yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca
@@ -451,7 +461,7 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 - Meet friends in the middle, take the scenic route, stop at a pharmacy on the way, or build your own day tour.
 - Search 74,000 places with no paid API and no key.
 - No server at all: routing and search run in your browser, and keep working offline.
-- Drive a taxi, minibus or bus through the real streets, in 3D.
+- Drive a '69 Charger, a Şahin or a Tesla through the real streets, or take a shift as a bus, metro, tram or ferry driver.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.
 
 Vehicles are shown where the timetable says they should be, not at their live position. The interface is available in English: open the layers menu and choose *English*. To run it, follow [Kurulum](#kurulum).

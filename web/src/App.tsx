@@ -604,6 +604,7 @@ export function App() {
               line={line.value}
               pattern={pattern}
               notice={notices.find((n) => n.line === route.id)}
+              onDrive={() => go({ view: "drive", at: null, duty: { line: route.id, pattern: pattern.id } })}
               onRide={
                 lively && map?.canRide(pattern.id)
                   ? () => board(pattern)
@@ -731,7 +732,13 @@ export function App() {
       {route.view === "board" && <Board stop={stop.value} />}
       {driving && (
         <Suspense fallback={null}>
-          <drive.Screen at={route.at ?? DRIVE_FROM} onClose={goBack} />
+          <drive.Screen
+            at={route.at ?? (route.to || route.duty ? (here ?? DRIVE_FROM) : DRIVE_FROM)}
+            goal={route.to ? { name: index ? describe(route.to, index) : t("Varış"), lat: route.to.lat, lon: route.to.lon, r: 30 } : null}
+            duty={route.duty ?? null}
+            index={index}
+            onClose={goBack}
+          />
         </Suspense>
       )}
       {!phone && cat}

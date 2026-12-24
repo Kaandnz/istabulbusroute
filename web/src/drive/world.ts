@@ -44,7 +44,7 @@ import { buildLandmark, buildSpan } from "../alive/landmarks";
 import { type Light, lightAt, makeLight, raw } from "../alive/light";
 import { type Landmark, LANDMARKS } from "../alive/places";
 import { skyNow } from "../alive/sky";
-import { floodlit, ORIGIN, smooth, snowed, toWorld, withSnow } from "../alive/space";
+import { floodlit, ORIGIN, smooth, snowed, toLngLat, toWorld, withSnow } from "../alive/space";
 import { SPANS, TURN } from "../alive/spans";
 import { alive } from "../alive/state";
 import { Weather } from "../alive/weather";
@@ -52,17 +52,29 @@ import { clock } from "../clock";
 import { mixRgb, PLANET } from "../map/style";
 import { daylight } from "../map/sun";
 import { DAY, NIGHT } from "../palette";
-import { type CarId, CARS, type CarSpec, playerCar } from "./cars";
-import { DECKS } from "./decks";
-import type { Block, Chunk, GroundJob, GroundTile } from "./ground";
-import { Motion, type Pedals } from "./physics";
+import { metrobusTail, playerCar } from "./cars";
+import { type CarId, carOf, CARS, type CarSpec } from "./garage";
+import { DECKS, lift } from "./decks";
+import { BoatMotion } from "./boat";
+import { DUTIES, ferryBody, railCars } from "./fleet";
+import { type Block, type Chunk, FACE, type GroundJob, type GroundTile } from "./ground";
+import type { ShiftPlan } from "./jobs";
+import { NUDGE } from "./nudge";
+import { type Craft, Motion, type Pedals, type Surroundings } from "./physics";
+import { RailMotion } from "./rail";
+import type { CarRoute } from "./road";
+import { cableway, type Halt, Halts, laneOf, Ribbon, Tunnel, Wake } from "./scenery";
 import * as S from "./shaders";
+import { type Card, levels, Shift, type ShiftEvent, type ShiftStop } from "./shift";
 import { CarSound } from "./sound";
-import { Terrain } from "./terrain";
+import { footprint, Terrain } from "./terrain";
+import { Track, type Turn, type Way } from "./track";
 import { Traffic } from "./traffic";
 
 const Z = 14;
 /** Başlanacak yerde yol yoksa: Karaköy. */
+/** Haliç Metro Köprüsü: ortası ve rayın yüksekliği. */
+const HALIC = { lon: 28.966757, lat: 41.022779, deck: 13.2 };
 const HARBOUR: [lon: number, lat: number] = [28.9752, 41.0232];
 /** Yakında ayrıntı, uzakta siluet: telefonda ve bilgisayarda. */
 const TIERS = [
@@ -76,14 +88,27 @@ const FULL = TIERS[TIERS.length - 1];
 export type View = "chase" | "far" | "hood";
 const VIEWS: View[] = ["chase", "far", "hood"];
 
+export interface Goal {
+  name: string;
+  lat: number;
+  lon: number;
+  /** Varmış sayılacağı uzaklık, metre. */
+  r: number;
+}
 export interface Report {
   /** km/sa */
   speed: number;
+  /** Devir payı 0..1 ve vites yazısı. */
+  revs: number;
+  gear: string;
   street: string;
   quarter: string;
   /** Yanından geçilen yapı. */
   near: Landmark | null;
-  target: { place: Landmark; distance: number; turn: number } | null;
+  target: { distance: number; turn: number; seconds: number } | null;
+  /** Rotadaki sıradaki dönüş. */
+  next: { way: Way; distance: number; street: string } | null;
+  job: { stop: string; left: number; index: number; total: number; phase: Shift["phase"]; aboard: number; comfort: number; late: number; hold: number } | null;
   reversing: boolean;
   sunk: boolean;
 }
@@ -92,7 +117,9 @@ export interface DriveEvents {
   ready: () => void;
   failed: () => void;
   report: (r: Report) => void;
-  arrived: (place: Landmark) => void;
+  arrived: (goal: Goal) => void;
+  /** Görevde olanlar; vardiya bitince karne gelir. */
+  shift: (what: ShiftEvent, card: Card | null) => void;
 }
 
 interface Job {
@@ -116,6 +143,8 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export class DriveWorld {
   private renderer: WebGLRenderer;
   private scene = new Scene();
+  /** Yer üstündeki her şey; metro tünele girince topluca gizlenir. */
+  private town = new Group();
   private camera = new PerspectiveCamera(58, 1, 0.35, 16000);
   private light: Light = makeLight();
   private sun = new DirectionalLight("#fff4e2", 2.7);
@@ -168,12 +197,19 @@ export class DriveWorld {
 
   // --- Araba
   spec!: CarSpec;
-  private motion!: Motion;
+  private motion!: Craft;
+  private car!: Motion;
+  /** Görevde sürülen: raylıysa vagonları, metrobüsse körüklü arkası. */
+  private rail: RailMotion | null = null;
+  private boat: BoatMotion | null = null;
+  private wagons: Group[] = [];
+  private tail: { node: Mesh; heading: number } | null = null;
   private body = new Group();
   private frame = new Group();
   private wheels: { node: Group; roll: Mesh; front: boolean }[] = [];
   private blob = new Mesh(new PlaneGeometry(1, 1), this.mat.blob);
   private cat: Mesh;
+  private pop: { mesh: Mesh; from: [number, number, number]; open: number } | null = null;
   private roll = 0;
   private dive = 0;
   private turned = 0;
@@ -185,6 +221,8 @@ export class DriveWorld {
   private safe = { x: 0, y: 0, heading: 0 };
   private sunk = 0;
   private started = false;
+  /** Marş sürerken kalan saniye; motor tutuşunca araba yürür. */
+  private waking = 0;
 
   // --- Kamera
   view: View = "chase";
@@ -195,11 +233,30 @@ export class DriveWorld {
   private far = 1;
   private shake = 0;
   private fov = 58;
+  private raised = 0.2;
   private eye = v3();
   private lens = v3();
 
   readonly pedals: Pedals = { gas: 0, brake: 0, steer: 0, hand: false };
-  target: Landmark | null = null;
+  private goal: Goal | null = null;
+  /** Yoldaki rota: araba için aranan yol, görevde hattın güzergâhı. */
+  private route: { track: Track; s: number; off: number; turns: Turn[]; seconds: number } | null = null;
+  private seeking = 0;
+  private sought = -10;
+  private job: { plan: ShiftPlan; shift: Shift; track: Track; stops: ShiftStop[]; docks: { x: number; y: number }[] } | null = null;
+  private tunnel: Tunnel | null = null;
+  /** Teleferiğin halatı ya da metrobüsün kendi yolu. */
+  private cable: Mesh | null = null;
+  private halts = new Halts(this.uniforms, this.mat.car);
+  private ribbon = new Ribbon(this.uniforms);
+  private wake = new Wake(this.uniforms);
+  /** Tünel ağzında ekranı bir an karartan perde. */
+  private curtain = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: S.SKY_VERTEX, fragmentShader: "uniform float uDark; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, uDark); }", uniforms: { uDark: u(0) }, transparent: true, depthTest: false, depthWrite: false }));
+  /** Denizde ve rayda zamanı hızlandırma. */
+  rate = 1;
+  private below = false;
+  /** Görev çizgisinde aracın yeri. */
+  private along = 0;
   /** Elle seçilen saat; boşsa uygulamanın saati. */
   hour: number | null = null;
   private held = false;
@@ -236,6 +293,7 @@ export class DriveWorld {
     const [bx, by] = toWorld(at.lon, at.lat);
     this.base = [Math.round(bx), Math.round(by)];
     this.terrain = new Terrain(this.base);
+    this.terrain.hidden = (x, y) => this.halts.covers(x, y);
     host.append(this.canvas);
     this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, stencil: true, powerPreference: "high-performance" });
     this.renderer.setClearColor(0x000000, 1);
@@ -244,7 +302,10 @@ export class DriveWorld {
     this.sky.renderOrder = 1;
     this.land.renderOrder = 2;
     this.sky.frustumCulled = this.land.frustumCulled = false;
-    this.scene.add(this.sun, this.air, this.sky, this.land, this.frame, this.blob, this.weather.group);
+    this.town.add(this.sky, this.land, this.weather.group);
+    this.scene.add(this.sun, this.air, this.town, this.frame, this.blob, this.halts.group, this.ribbon.mesh, this.wake.mesh, this.curtain);
+    this.curtain.frustumCulled = false;
+    this.curtain.renderOrder = 60;
     this.blob.renderOrder = 4;
 
     const shapes = [
@@ -266,18 +327,19 @@ export class DriveWorld {
     this.traffic = new Traffic(this.mat.car, this.mat.blob, 34, FULL.stall);
     this.skids = new Skids(this.mat.skid);
     this.puffs = new Puffs(this.mat.puff);
-    this.scene.add(this.bulbs, this.signs.group, this.traffic.group, this.skids.mesh, this.puffs.points);
+    this.town.add(this.bulbs, this.signs.group, this.traffic.group, this.skids.mesh, this.puffs.points);
 
     this.frame.add(this.body);
     this.cat = new Mesh(streetCat("sarman"), new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
     this.cat.scale.setScalar(0.62);
     this.body.add(this.cat);
-    this.motion = new Motion(CARS[0]);
+    this.motion = this.car = new Motion(CARS[0]);
     this.choose(car);
 
     for (const place of LANDMARKS) {
       const [x, y] = toWorld(place.lon, place.lat);
-      this.monuments.push({ place, x: x - this.base[0], y: y - this.base[1], r: place.clear ?? 60, node: null, shadow: null });
+      const [east, north] = NUDGE[place.id] ?? [0, 0];
+      this.monuments.push({ place, x: x - this.base[0] + east, y: y - this.base[1] + north, r: place.clear ?? 60, node: null, shadow: null });
     }
     for (const w of this.workers)
       w.onmessage = ({ data }) => {
@@ -285,6 +347,10 @@ export class DriveWorld {
         this.waiting.get(data.id)?.(data.result);
         this.waiting.delete(data.id);
       };
+    this.road.onmessage = ({ data }) => {
+      this.questions.get(data.id)?.(data.value as never);
+      this.questions.delete(data.id);
+    };
     fetch(PLANET)
       .then((r) => r.json())
       .then((planet: { tiles: string[] }) => (this.url = planet.tiles[0]))
@@ -339,20 +405,41 @@ export class DriveWorld {
     mesh.frustumCulled = false;
     mesh.count = 0;
     mesh.renderOrder = order;
-    this.scene.add(mesh);
+    this.town.add(mesh);
     return mesh;
   }
 
   // --- Dışarıdan --------------------------------------------------------------------
 
-  choose(id: CarId) {
-    this.spec = CARS.find((c) => c.id === id)!;
-    const model = playerCar(id);
-    for (const node of [...this.body.children]) if (node !== this.cat) node.removeFromParent();
-    for (const { node } of this.wheels) node.removeFromParent();
+  /** Eski aracın bütün parçalarını kaldırır. */
+  private strip() {
+    for (const node of [...this.body.children])
+      if (node !== this.cat) {
+        node.removeFromParent();
+        (node as Mesh).geometry?.dispose();
+      }
+    for (const { node, roll } of this.wheels) {
+      node.removeFromParent();
+      roll.geometry.dispose();
+    }
+    for (const w of this.wagons) {
+      w.removeFromParent();
+      w.traverse((o) => (o as Mesh).geometry?.dispose());
+    }
+    if (this.tail) {
+      this.tail.node.removeFromParent();
+      this.tail.node.geometry.dispose();
+    }
     this.wheels = [];
-    const { r, g, b } = raw(this.spec.paint);
-    this.mat.self.uniforms.uPaint.value.set(r, g, b);
+    this.wagons = [];
+    this.tail = this.pop = null;
+  }
+
+  choose(id: CarId) {
+    this.spec = carOf(id);
+    this.tint(this.spec.paints[0]);
+    const model = playerCar(id);
+    this.strip();
     this.body.add(new Mesh(model.body, this.mat.self));
     const shade = new Mesh(model.body, this.mat.selfShade);
     shade.renderOrder = 3;
@@ -367,22 +454,340 @@ export class DriveWorld {
           this.frame.add(node);
           this.wheels.push({ node, roll, front: i === 0 });
         }
-    // Kedi tavanda: taksi levhasının arkasında oturur, öne bakar.
-    this.cat.position.set(id === "taksi" ? -0.78 : id === "klasik" ? -0.35 : this.spec.length * 0.12, 0, this.spec.height - (id === "taksi" ? 0.02 : 0));
+    this.pop = model.pop && { mesh: new Mesh(model.pop.body, this.mat.self), from: model.pop.from, open: 0 };
+    if (this.pop) this.body.add(this.pop.mesh);
+    this.cat.position.set(model.perch[0], 0, model.perch[1]);
     this.blob.scale.set(this.spec.length * 1.22, this.spec.width * 1.6, 1);
-    this.motion.spec = this.spec;
-    this.sound?.voice(this.spec.tone);
+    this.car.spec = this.spec;
+    this.motion = this.car;
+    this.rail = this.boat = null;
+    if (id === "metrobus") {
+      const node = new Mesh(metrobusTail(), this.mat.self);
+      this.scene.add(node);
+      this.tail = { node, heading: this.motion.heading };
+    }
+    this.sound?.become(id);
   }
 
   /** Ses ancak dokunuştan sonra açılabilir. */
-  begin() {
+  go() {
     this.started = true;
     this.looked = this.time - 2;
     this.last = performance.now();
-    this.sound ??= new CarSound(this.spec.tone);
+    this.sound ??= new CarSound(this.job ? DUTIES[this.job.plan.mode].voice : this.spec.id);
+    this.waking = this.sound.start();
   }
   horn() {
     this.sound?.horn();
+  }
+
+  // --- Rota ve görev ----------------------------------------------------------------
+
+  private road = new Worker(new URL("./road.worker.ts", import.meta.url), { type: "module" });
+  private questions = new Map<number, (value: never) => void>();
+  private asks = 0;
+  private ask<T>(question: object): Promise<T | null> {
+    const id = ++this.asks;
+    this.road.postMessage({ id, planet: PLANET, ...question });
+    return new Promise((ok) => this.questions.set(id, ok as (value: never) => void));
+  }
+  private local(lon: number, lat: number): [number, number] {
+    const [x, y] = toWorld(lon, lat);
+    return [x - this.base[0], y - this.base[1]];
+  }
+  private where(): { lat: number; lon: number } {
+    const [lon, lat] = toLngLat(this.motion.x + this.base[0], this.motion.y + this.base[1]);
+    return { lat, lon };
+  }
+
+  get target(): Goal | null {
+    return this.goal;
+  }
+  /** Hedefe yoldan gidilir; rota arka planda aranır, gelene kadar ok kuş uçuşu gösterir. */
+  set target(goal: Goal | null) {
+    this.goal = goal;
+    this.route = null;
+    this.ribbon.hide();
+    if (goal) void this.seek();
+  }
+  private async seek() {
+    const { goal } = this;
+    if (!goal || this.job) return;
+    const ticket = ++this.seeking;
+    this.sought = this.time;
+    const { heading } = this.motion;
+    const found = await this.ask<CarRoute>({ what: "route", from: this.where(), to: { lat: goal.lat, lon: goal.lon }, heading: this.started ? heading : null });
+    if (!found || ticket !== this.seeking || goal !== this.goal || found.path.length < 2) return;
+    const track = new Track(found.path.map(([lon, lat]) => this.local(lon, lat)));
+    this.route = { track, s: 0, off: 0, turns: track.turns(), seconds: found.seconds };
+    this.ribbon.paint("#2f9bff");
+    this.ribbon.hide();
+    // Yola çıkmadan önce araba rotanın başında, gidiş yönüne bakar.
+    if (this.started || !this.landed || track.length < 40) return;
+    const p = track.spot(8);
+    const angle = track.heading(10, 6);
+    const { aside, z } = this.lane(p.x, p.y, angle);
+    this.motion.place(p.x + Math.sin(angle) * aside, p.y - Math.cos(angle) * aside, angle, z);
+    this.yaw = angle;
+    this.safe = { x: this.motion.x, y: this.motion.y, heading: angle };
+  }
+  /** Uzun yolun sonuna yaklaştırır: varışa bir kilometre kala bırakır. */
+  skip() {
+    const { route } = this;
+    if (!route || route.track.length - route.s < 1600) return;
+    const p = route.track.spot(route.track.length - 1000);
+    const [lon, lat] = toLngLat(p.x + this.base[0], p.y + this.base[1]);
+    this.jump({ lat, lon });
+    this.motion.heading = p.angle;
+    route.s = route.track.length - 1000;
+  }
+
+  /** Vapur için kıyı: çevresine bakar, kara olan yanın tersine itilir. */
+  private shore: Surroundings["hits"] = (x, y, _z, r, hit) => {
+      const { terrain } = this;
+      let [sx, sy, n] = [0, 0, 0];
+      for (let k = 0; k < 12; k++) {
+        const [cx, cy] = [Math.cos((k / 12) * Math.PI * 2), Math.sin((k / 12) * Math.PI * 2)];
+        if (terrain.dry(x + cx * r, y + cy * r)) [sx, sy, n] = [sx + cx, sy + cy, n + 1];
+      }
+      const l = Math.hypot(sx, sy);
+      if (n && l > 0.1) hit(-sx / l, -sy / l, 0.15 + n * 0.05);
+  };
+
+  /** Vardiyayı kurar: aracı ilk durağa koyar, durakları ve rayı yerleştirir. */
+  async begin(plan: ShiftPlan) {
+    this.endShift();
+    this.goal = null;
+    this.route = null;
+    this.ribbon.hide();
+    const duty = DUTIES[plan.mode];
+    const track = new Track(plan.points.map(([lon, lat]) => this.local(lon, lat)));
+    let from = 0;
+    const stops: ShiftStop[] = plan.stops.map((st, i) => {
+      const [x, y] = this.local(st.lon, st.lat);
+      const { s } = i ? track.find(x, y, from + 20, 20000) : track.find(x, y);
+      from = s;
+      return { name: st.name, x, y, at: s, due: st.due, waiting: st.waiting };
+    });
+    const first = track.spot(stops[0].at);
+    const [lon, lat] = toLngLat(first.x + this.base[0], first.y + this.base[1]);
+    const docks = stops.map(({ x, y }) => ({ x, y }));
+    this.job = { plan, shift: new Shift(duty.ground, stops), track, stops, docks };
+    this.along = stops[0].at;
+    this.rate = 1;
+
+    let level = (_s: number) => 0;
+    if (duty.rail && !duty.rail.air) {
+      const step = 40;
+      const points = Array.from({ length: Math.ceil(track.length / step) + 1 }, (_, i) => {
+        const p = track.spot(Math.min(track.length, i * step));
+        const [lo, la] = toLngLat(p.x + this.base[0], p.y + this.base[1]);
+        return { lat: la, lon: lo };
+      });
+      const waited = await Promise.race([this.ask<("open" | "under" | "bridge")[]>({ what: "surface", points }), new Promise<null>((ok) => setTimeout(ok, 7000, null))]);
+      const galata = DECKS.find((d) => d.id === "galata-koprusu")!;
+      const [hx, hy] = toWorld(HALIC.lon, HALIC.lat);
+      const kinds = points.map(({ lat: la, lon: lo }, i) => {
+        const [gx, gy] = toWorld(lo, la);
+        // Tramvay Galata'yı arabalarla aynı tabliyeden, metro Haliç'i kendi köprüsünden geçer.
+        const deck = plan.mode === "tram" ? lift(galata, gx, gy) : 0;
+        if (deck > 0) return deck + 0.34;
+        if (plan.mode === "metro" && Math.hypot(gx - hx, gy - hy) < 260) return HALIC.deck;
+        const kind = waited?.[i] ?? (duty.under ? "under" : "open");
+        return kind === "bridge" ? "open" : kind;
+      });
+      level = levels(kinds, step);
+    } else if (duty.rail) {
+      // Teleferik: istasyonda alçak, ortada halat boyunca yüksek
+      const [a, b] = [stops[0].at, stops[stops.length - 1].at];
+      level = (s) => 4 + Math.sin(Math.PI * Math.min(1, Math.max(0, (s - a) / (b - a)))) * Math.min(46, (b - a) * 0.09);
+    }
+    if (this.job?.plan !== plan) return;
+
+    this.jump({ lat, lon });
+    if (plan.mode === "metrobus") {
+      const over = DECKS.filter((d) => d.height > 20);
+      this.cable = new Mesh(laneOf(track, Math.max(0, stops[0].at - 160), Math.min(track.length, stops[stops.length - 1].at + 160), 2.3, FACE.busway, (x, y) => over.some((d) => lift(d, x + this.base[0], y + this.base[1]) > 0.03)), this.mat.street);
+      this.cable.frustumCulled = false;
+      this.cable.renderOrder = 5.5;
+      this.town.add(this.cable);
+    }
+    if (duty.car) {
+      this.choose(duty.car);
+      if (plan.mode !== "metrobus") this.tint(plan.mode === "dolmus" ? "#f2b705" : this.spec.paints[0]);
+    } else this.board(plan, track, level, stops);
+    this.sound?.become(duty.voice);
+    this.halts.build(this.haltsOf(plan, track, level, stops, docks), plan.color, plan.ink);
+    this.placeAtStart();
+  }
+
+  private greeting: (() => void)[] = [];
+  /** Işınlanılan yerin sokakları inene kadar bekler. */
+  arrival(): Promise<void> {
+    return this.landed ? Promise.resolve() : new Promise((ok) => this.greeting.push(ok));
+  }
+  /** Görevde sıradaki durağın adı. */
+  get upcoming(): string | null {
+    return this.job?.shift.stop.name ?? null;
+  }
+
+  /** Raylı araç, teleferik ya da vapur. */
+  private board(plan: ShiftPlan, track: Track, level: (s: number) => number, stops: ShiftStop[]) {
+    const duty = DUTIES[plan.mode];
+    this.strip();
+    const size = duty.rail ? { length: duty.rail.cars[0], width: duty.rail.width, height: duty.rail.height } : { length: duty.boat!.length, width: duty.boat!.width, height: duty.boat!.height };
+    this.spec = { ...CARS[0], ...size, base: size.length * 0.6, wheel: 0.4, sway: duty.rail ? 0.18 : 0.5 };
+    this.tint(plan.mode === "ferry" ? "#1f3f63" : plan.mode === "cable" ? plan.color : plan.mode === "tram" || plan.mode === "metro" || plan.mode === "train" ? "#eef1f2" : plan.color);
+    this.blob.scale.set(size.length * 1.05, size.width * 1.25, 1);
+    if (duty.rail) {
+      const total = duty.rail.cars.reduce((sum, l) => sum + l, 0);
+      const last = stops[stops.length - 1].at + total / 2 + 24;
+      this.rail = new RailMotion(duty.rail, track, level, stops[0].at + total / 2, last);
+      this.motion = this.rail;
+      this.boat = null;
+      railCars(plan.mode).forEach((g, i) => {
+        const mesh = new Mesh(g, this.mat.self);
+        if (!i) return void this.body.add(mesh);
+        const node = new Group();
+        node.add(mesh);
+        this.scene.add(node);
+        this.wagons.push(node);
+      });
+      if (duty.rail.air) {
+        this.cable = new Mesh(cableway(track, level, stops[0].at - 4, stops[stops.length - 1].at + 4), this.mat.car);
+        this.scene.add(this.cable);
+      } else {
+        this.tunnel = new Tunnel(this.uniforms, track, level, stops.map(({ at, name }) => ({ at, name })), total + 14, plan.color, plan.ink, last);
+        this.scene.add(this.tunnel.group);
+      }
+      this.cat.position.set(plan.mode === "cable" ? 0 : 3, 0, size.height);
+    } else {
+      this.boat = new BoatMotion(duty.boat!);
+      this.motion = this.boat;
+      this.rail = null;
+      this.body.add(new Mesh(ferryBody(), this.mat.self));
+      this.cat.position.set(7.4, 0, 12.45);
+    }
+  }
+
+  private haltsOf(plan: ShiftPlan, track: Track, level: (s: number) => number, stops: ShiftStop[], docks: { x: number; y: number }[]): Halt[] {
+    const duty = DUTIES[plan.mode];
+    const total = duty.rail?.cars.reduce((sum, l) => sum + l, 0) ?? 0;
+    return stops.map((st, i) => {
+      const p = track.spot(st.at);
+      const angle = track.heading(st.at, 5);
+      const z = level(st.at);
+      if (duty.ground === "sea") return { name: st.name, x: docks[i].x, y: docks[i].y, z: 0, angle, aside: 0, waiting: st.waiting, kind: "sea", long: 34 };
+      const kind = duty.ground === "road" ? "road" : duty.ground === "air" ? "air" : z < -6 ? "tunnel" : "rail";
+      return { name: st.name, x: p.x, y: p.y, z: kind === "road" ? 0 : z, angle, aside: kind === "road" ? 4.6 : 1.75, waiting: st.waiting, kind, long: kind === "road" ? 17 : total + 12 };
+    });
+  }
+
+  /** Karolar inince: yolun gerçek genişliği ve iskelenin suyu bilinir, duraklar yerine oturur. */
+  private placeAtStart() {
+    const { job } = this;
+    if (!job) return;
+    const { track, stops, plan } = job;
+    const duty = DUTIES[plan.mode];
+    const p = track.spot(stops[0].at);
+    const angle = track.heading(stops[0].at + 3, 5);
+    if (duty.ground === "road") {
+      const { aside, z } = this.lane(p.x, p.y, angle);
+      this.motion.place(p.x + Math.sin(angle) * aside, p.y - Math.cos(angle) * aside, angle, z);
+      if (this.tail) this.tail.heading = angle;
+    } else if (duty.ground === "sea") {
+      const toward = track.heading(stops[0].at + 60, 40);
+      const d = job.docks[0];
+      this.motion.place(d.x + Math.cos(toward) * 26, d.y + Math.sin(toward) * 26, toward);
+      this.wake.clear();
+    }
+    this.yaw = this.motion.heading;
+    this.safe = { x: this.motion.x, y: this.motion.y, heading: this.motion.heading };
+  }
+  private fitted = new Set<number>();
+  /** Yakına gelen durakları gerçek kaldırıma ve suya oturtur. */
+  private fitHalts() {
+    const { job, terrain } = this;
+    if (!job) return;
+    const duty = DUTIES[job.plan.mode];
+    if (duty.ground !== "road" && duty.ground !== "sea") return;
+    job.stops.forEach((st, i) => {
+      if (this.fitted.has(i) || Math.hypot(st.x - this.motion.x, st.y - this.motion.y) > 420) return;
+      const p = job.track.spot(st.at);
+      const angle = job.track.heading(st.at, 5);
+      if (duty.ground === "road") {
+        if (!terrain.roads(p.x, p.y, 5).length) return;
+        const { curb, z } = this.lane(p.x, p.y, angle);
+        this.halts.settle(i, p.x, p.y, z, angle, curb + 0.5);
+      } else {
+        // İskele kıyıda durur: durağın çevresinde denize en yakın yer ve denizin yönü aranır.
+        let best: { x: number; y: number; d: number } | null = null;
+        for (let ring = 0; ring < 260 && !best; ring += 6)
+          for (let k = 0; k < 28; k++) {
+            const [x, y] = [st.x + Math.cos((k / 28) * 6.2832) * ring, st.y + Math.sin((k / 28) * 6.2832) * ring];
+            if (terrain.wet(x, y)) {
+              best = { x, y, d: ring };
+              break;
+            }
+          }
+        if (!best) return;
+        let [ox, oy] = [0, 0];
+        for (let k = 0; k < 24; k++) for (const far of [14, 30, 55]) {
+          const [cx, cy] = [Math.cos((k / 24) * 6.2832), Math.sin((k / 24) * 6.2832)];
+          if (terrain.wet(best.x + cx * far, best.y + cy * far)) [ox, oy] = [ox + cx, oy + cy];
+        }
+        const out = Math.atan2(oy, ox);
+        // Rıhtım denize bakar; vapur ona yandan yanaşır.
+        this.halts.settle(i, best.x + Math.cos(out) * 3, best.y + Math.sin(out) * 3, 0, out - Math.PI / 2, 0);
+        job.docks[i] = { x: best.x + Math.cos(out) * 15, y: best.y + Math.sin(out) * 15 };
+        if (i === 0 && job.shift.phase === "start") {
+          const a = out - Math.PI / 2;
+          const onward = Math.cos(job.track.heading(st.at + 80, 60) - a) >= 0 ? a : a + Math.PI;
+          this.motion.place(job.docks[0].x, job.docks[0].y, onward);
+          this.yaw = onward;
+        }
+      }
+      this.fitted.add(i);
+      this.dressed.x = Infinity;
+    });
+  }
+
+  /**
+   * Güzergâhtaki bu noktadan gerçek yolun sağ şeridine olan pay, yolun yarı genişliği ve yüksekliği. Tarifedeki
+   * çizgi yoldan birkaç metre kayık olabilir; bu yüzden pay çizgiden değil yolun kendi ekseninden ölçülür.
+   */
+  private lane = (x: number, y: number, angle: number): { aside: number; curb: number; z: number } => {
+    const roads = this.terrain.roads(x, y, 5).map((s) => ({ s, p: this.terrain.point(s) }));
+    const { s, p } = roads.find((r) => Math.abs(Math.cos(r.p.angle - angle)) > 0.8 && (!r.s.info.oneway || Math.cos(r.p.angle - angle) > 0)) ?? roads.find((r) => r.s.d < r.s.info.half) ?? {};
+    if (!s || !p) return { aside: 0, curb: 4, z: 0 };
+    const center = (p.x - x) * Math.sin(angle) - (p.y - y) * Math.cos(angle);
+    return { aside: center + (s.info.oneway ? 0 : Math.max(0.3, Math.min(s.info.half * 0.5, 2.6, s.info.half - this.spec.width / 2 - 0.9))), curb: center + s.info.half, z: this.terrain.deck(s.info, x, y) };
+  };
+
+  endShift() {
+    if (!this.job) return;
+    this.job = null;
+    this.fitted.clear();
+    this.halts.clear();
+    this.ribbon.hide();
+    this.wake.clear();
+    this.tunnel?.dispose();
+    this.tunnel = null;
+    if (this.cable) {
+      this.cable.removeFromParent();
+      this.cable.geometry.dispose();
+      this.cable = null;
+    }
+    this.rate = 1;
+    if (this.motion !== this.car) {
+      const { x, y } = this.motion;
+      this.car.place(x, y, this.motion.heading);
+      this.choose("taksi");
+    }
+  }
+  tint(paint: string) {
+    const { r, g, b } = raw(paint);
+    this.mat.self.uniforms.uPaint.value.set(r, g, b);
   }
   nextView(): View {
     this.view = VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length];
@@ -414,11 +819,11 @@ export class DriveWorld {
     this.settle(x, y, this.motion.heading);
   }
   /** Yakından uzağa gidilebilecek yapılar. */
-  sights(): { place: Landmark; distance: number }[] {
+  sights(): { place: Landmark; distance: number; r: number }[] {
     const { x, y } = this.motion;
     return this.monuments
       .filter((m) => !m.place.id.includes("ada") && m.place.id !== "kiz-kulesi")
-      .map((m) => ({ place: m.place, distance: Math.hypot(m.x - x, m.y - y) }))
+      .map((m) => ({ place: m.place, distance: Math.hypot(m.x - x, m.y - y), r: m.r + 45 }))
       .sort((a, b) => a.distance - b.distance);
   }
 
@@ -427,6 +832,11 @@ export class DriveWorld {
     removeEventListener("resize", this.resize);
     document.removeEventListener("visibilitychange", this.quiet);
     this.workers.forEach((w) => w.terminate());
+    this.road.terminate();
+    this.endShift();
+    this.halts.dispose();
+    this.ribbon.dispose();
+    this.wake.dispose();
     this.sound?.stop();
     this.traffic.dispose();
     this.signs.dispose();
@@ -547,7 +957,7 @@ export class DriveWorld {
       mesh.renderOrder = order;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
-      this.scene.add(mesh);
+      this.town.add(mesh);
       nodes.push(mesh);
     };
     const whole = new Sphere(new Vector3(size / 2, -size / 2, 30), size * 0.76);
@@ -650,7 +1060,7 @@ export class DriveWorld {
       const foot = new Mesh(skirt, this.mat.skirt);
       foot.renderOrder = 1;
       node.add(new Mesh(g, this.mat.house), shadow, foot);
-      this.scene.add(node);
+      this.town.add(node);
       c.node = node;
       c.data = null;
     }
@@ -689,16 +1099,9 @@ export class DriveWorld {
         next.shadow.frustumCulled = false;
         node.add(next.shadow);
       }
-      if (place.clear && box.max.z > 1) {
-        const most = place.clear * 0.88;
-        const [x0, x1] = [Math.max(box.min.x, -most), Math.min(box.max.x, most)];
-        const [y0, y1] = [Math.max(box.min.y, -most), Math.min(box.max.y, most)];
-        const [c, s] = [Math.cos(node.rotation.z), Math.sin(node.rotation.z)];
-        const ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([a, b]) => [node.position.x + a * c - b * s, node.position.y + a * s + b * c]);
-        this.terrain.footings.push({ x: node.position.x, y: node.position.y, reach: Math.hypot(x1 - x0, y1 - y0), walls: ring.flatMap((p, i) => [...p, ...ring[(i + 1) % 4]]) });
-      }
+      if (box.max.z > 1) this.terrain.footings.push(footprint(mesh.geometry.getAttribute("position").array, node.position.x, node.position.y, node.rotation.z));
     }
-    this.scene.add(node);
+    this.town.add(node);
     next.node = node;
   }
 
@@ -717,11 +1120,11 @@ export class DriveWorld {
       if (x < cx - glow || x > cx + tile.size + glow || y > cy + glow || y < cy - tile.size - glow) continue;
       for (let i = 0; i < tile.trees.length; i += 4) {
         const d = Math.hypot(tile.trees[i] + cx - x, tile.trees[i + 1] + cy - y);
-        if (d < leaf) trees.push([d, tile.trees[i] + cx, tile.trees[i + 1] + cy, tile.trees[i + 2], tile.trees[i + 3]]);
+        if (d < leaf && !this.halts.covers(tile.trees[i] + cx, tile.trees[i + 1] + cy)) trees.push([d, tile.trees[i] + cx, tile.trees[i + 1] + cy, tile.trees[i + 2], tile.trees[i + 3]]);
       }
       for (let i = 0; i < tile.lamps.length; i += 4) {
         const d = Math.hypot(tile.lamps[i] + cx - x, tile.lamps[i + 1] + cy - y);
-        if (d < glow) lamps.push([d, tile.lamps[i] + cx, tile.lamps[i + 1] + cy, tile.lamps[i + 2], tile.lamps[i + 3]]);
+        if (d < glow && !this.halts.covers(tile.lamps[i] + cx, tile.lamps[i + 1] + cy)) lamps.push([d, tile.lamps[i] + cx, tile.lamps[i + 1] + cy, tile.lamps[i + 2], tile.lamps[i + 3]]);
       }
     }
     trees.sort((a, b) => a[0] - b[0]);
@@ -748,7 +1151,7 @@ export class DriveWorld {
     bulbs.needsUpdate = true;
     for (const mesh of [...this.trees, ...this.treeShades, this.lamps, this.pools]) mesh.instanceMatrix.needsUpdate = true;
     this.signs.gather(this.terrain, x, y, this.phone ? 70 : 110);
-    this.traffic.park(this.terrain, x, y, this.phone ? 130 : 210);
+    this.traffic.park(this.terrain, x, y, this.phone ? 130 : 210, (px, py) => this.halts.covers(px, py));
     this.traffic.most = tier.traffic;
   }
 
@@ -815,7 +1218,8 @@ export class DriveWorld {
     if (!this.landed && !this.around) return;
     if (!this.landed) {
       const { x, y } = this.motion;
-      if (!this.settle(x, y, null)) {
+      if (this.job) this.placeAtStart();
+      else if (!this.settle(x, y, null)) {
         // Denizin ortası: çevredeki karolar inene kadar beklenir, yol yine yoksa Karaköy'e gidilir.
         if (this.asked.size) return;
         if (this.lostAt !== this.jobs) return void (this.lostAt = this.jobs);
@@ -823,6 +1227,7 @@ export class DriveWorld {
         return this.motion.place(hx - this.base[0], hy - this.base[1], 0);
       }
       this.landed = true;
+      for (const ok of this.greeting.splice(0)) ok();
       for (let i = 0; i < 12; i++) this.monumentsNear();
       this.unfold(30);
     }
@@ -830,6 +1235,7 @@ export class DriveWorld {
     this.monumentsNear();
     this.dress();
     this.signs.write();
+    this.fitHalts();
     if (this.landed && !this.greeted && [...this.loaded.values()].some((t) => t.chunks.some((c) => c.node))) {
       this.greeted = true;
       this.events.ready();
@@ -847,18 +1253,31 @@ export class DriveWorld {
 
   private drive(dt: number) {
     const { motion, terrain, traffic } = this;
-    const still: Pedals = { gas: 0, brake: 0, steer: 0, hand: true };
-    const pedals = this.started && !this.sunk ? this.pedals : still;
-    const around = {
-      floor: (x: number, y: number, z: number) => terrain.floor(x, y, z),
-      hits: (x: number, y: number, z: number, r: number, hit: (nx: number, ny: number, deep: number, vx?: number, vy?: number) => void) => {
-        terrain.hits(x, y, z, r, hit);
-        traffic.hits(x, y, z, r, hit);
+    const { job, boat } = this;
+    // Kapılar açıkken araç kıpırdamaz; vapur ağır ağır durulur.
+    const locked = !this.started || this.sunk > 0 || !!(job && job.shift.phase !== "drive");
+    const still: Pedals = { gas: 0, brake: 0, steer: 0, hand: !boat };
+    this.waking = Math.max(0, this.waking - dt);
+    const pedals = locked || this.waking ? still : this.pedals;
+    if (boat && locked) [motion.vx, motion.vy, motion.spin] = [motion.vx * (1 - dt * 1.4), motion.vy * (1 - dt * 1.4), motion.spin * (1 - dt)];
+    const wet = this.uniforms.uWet.value;
+    const slick = 1 - wet * 0.2 - this.uniforms.uSnow.value * 0.38;
+    const around: Surroundings = {
+      floor: (x, y, z) => {
+        const f = terrain.floor(x, y, z);
+        return { z: f.z, paved: f.paved || (job?.plan.mode === "metrobus" && job.track.find(x, y, this.along, 200).d < 3.4), grip: slick };
       },
+      hits: boat
+        ? this.shore
+        : (x, y, z, r, hit) => {
+            terrain.hits(x, y, z, r, hit);
+            traffic.hits(x, y, z, r, hit);
+          },
     };
     motion.crash = 0;
-    const n = Math.max(1, Math.ceil(dt * 120));
-    for (let i = 0; i < n; i++) motion.step(dt / n, pedals, around);
+    const fast = motion === this.car ? 1 : this.rate;
+    const n = Math.max(1, Math.ceil(dt * 120 * (boat ? 0.5 : 1)) * fast);
+    for (let i = 0; i < n; i++) motion.step((dt * fast) / n, pedals, around);
     if (motion.crash > 1.5) {
       this.sound?.thump(motion.crash);
       if (!this.calm) this.shake = Math.min(1, this.shake + motion.crash * 0.05);
@@ -866,10 +1285,13 @@ export class DriveWorld {
     }
     const hour = (this.hour ?? clock.now()) / 3600;
     const busy = hour < 6 ? 0.35 : hour < 7 || hour > 22 ? 0.6 : 1;
+    // Yolun ortasından giden tramvay önündekini iter; metro ve vapur trafiğe karışmaz.
+    if (this.rail && motion.z > -2 && !this.rail.spec.air) traffic.hits(motion.x + Math.cos(motion.heading) * 5, motion.y + Math.sin(motion.heading) * 5, motion.z, this.spec.width / 2 + 0.3, () => {});
     traffic.step(dt, terrain, { x: motion.x, y: motion.y, z: motion.z, heading: motion.heading, speed: motion.speed, length: this.spec.length }, busy);
 
     // Deniz: araba batar, son güvenli yolda yeniden doğar.
-    if (this.sunk) {
+    if (motion !== this.car) this.sunk = 0;
+    else if (this.sunk) {
       this.sunk += dt;
       motion.vx *= 1 - dt * 3;
       motion.vy *= 1 - dt * 3;
@@ -886,17 +1308,73 @@ export class DriveWorld {
     } else if (motion.paved && motion.z < 0.5 && motion.speed > 2 && Math.hypot(motion.x - this.safe.x, motion.y - this.safe.y) > 25) this.safe = { x: motion.x, y: motion.y, heading: motion.heading };
 
     this.pose(dt);
-    const { gas } = pedals;
-    this.sound?.update(alive.get().sound && !document.hidden && !this.sunk, motion.speed, this.spec.top, gas, motion.slip, motion.paved);
+this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rpm: motion.rpm, load: motion.load, gear: motion.gear, speed: motion.speed, slip: motion.slip, paved: motion.paved, braking: pedals.brake > 0.1 });
 
-    if (this.target) {
-      const m = this.monuments.find((o) => o.place === this.target)!;
-      if (Math.hypot(m.x - motion.x, m.y - motion.y) < m.r + 55) {
-        const place = this.target;
-        this.target = null;
-        this.events.arrived(place);
-      }
+    this.follow(dt);
+    if (job) this.duty(dt * fast);
+  }
+
+  /** Rotada ilerleme: sapılırsa yenisi aranır, sonuna gelinince varılır. */
+  private follow(dt: number) {
+    const { route, goal, motion } = this;
+    if (!goal) return;
+    const [gx, gy] = this.local(goal.lon, goal.lat);
+    const away = Math.hypot(gx - motion.x, gy - motion.y);
+    if (route) {
+      const { s, d } = route.track.find(motion.x, motion.y, route.s, 220);
+      const back = s < route.s - 25;
+      if (d < 24) route.s = s;
+      route.off = d > 34 || back ? route.off + dt : 0;
+      if (route.off > 2.2 && motion.paved && motion.speed > 1 && this.time - this.sought > 4) void this.seek();
+      this.ribbon.show(route.track, route.s, 0.95, 270, this.lane);
+      if (route.track.length - route.s < 26 && d < 24) return this.reach(goal);
+    } else if (this.time - this.sought > 12 && motion.speed > 1) void this.seek();
+    if (away < goal.r) this.reach(goal);
+  }
+  private reach(goal: Goal) {
+    this.goal = null;
+    this.route = null;
+    this.ribbon.hide();
+    this.sound?.chime(true);
+    this.events.arrived(goal);
+  }
+
+  /** Görev: duraklar, kapılar, yolcular. */
+  private duty(dt: number) {
+    const job = this.job!;
+    const { shift, track, plan } = job;
+    const { motion, rail, boat } = this;
+    let [s, d] = [0, 0];
+    if (rail) s = rail.s - rail.total / 2;
+    else if (boat) {
+      const dock = job.docks[Math.min(shift.next, job.docks.length - 1)];
+      d = Math.hypot(dock.x - motion.x, dock.y - motion.y);
+    } else {
+      const here = track.find(motion.x, motion.y, job.stops[Math.max(0, shift.next - 1)].at - 60, 6000);
+      this.along = here.s;
+      // Kapı önde: durak, aracın ön kapısına göre ölçülür.
+      [s, d] = [here.s + this.spec.length * 0.25, here.d];
     }
+    if (this.started && !this.waking)
+      for (const what of shift.step(dt, s, d, motion.speed, motion.push, motion.crash)) {
+        if (what === "opened") this.sound?.doors(true);
+        else if (what === "closed") this.sound?.doors(false);
+        else if (what === "boarded") this.sound?.coin(shift.carried);
+        else if (what === "missed") this.sound?.chime(false);
+        else this.sound?.chime(true);
+        this.events.shift(what, what === "finished" ? shift.card() : null);
+      }
+    const boarded = shift.phase === "start" || shift.phase === "board" ? shift.boardedHere : 0;
+    this.halts.update(shift.phase === "start" ? 0 : shift.next, boarded, this.time, motion);
+    if (boat) {
+      const dock = job.docks[Math.min(shift.next, job.docks.length - 1)];
+      const at = track.find(motion.x, motion.y);
+      this.ribbon.show(track, at.s, 3.2, 900, () => ({ aside: 0, z: 0.05 }));
+      if (Math.hypot(dock.x - motion.x, dock.y - motion.y) < 260) this.ribbon.hide();
+      this.wake.update(dt, motion.x - Math.cos(motion.heading) * this.spec.length * 0.46, motion.y - Math.sin(motion.heading) * this.spec.length * 0.46, motion.heading, Math.abs(motion.ahead), this.spec.width);
+    } else if (!rail) this.ribbon.show(track, s, 1.05, 240, this.lane);
+    this.ribbon.paint(plan.color);
+    this.tunnel?.update(rail!.s);
   }
 
   private pose(dt: number) {
@@ -915,16 +1393,42 @@ export class DriveWorld {
       node.rotation.z = front ? motion.steer : 0;
       roll.rotation.y = this.turned;
     }
+    if (this.pop) {
+      // Gizli farlar hava kararınca çıkar.
+      const { mesh, from } = this.pop;
+      this.pop.open += ((this.uniforms.uBeamOn.value > 0.2 ? 1 : 0) - this.pop.open) * (1 - Math.exp(-dt * 5));
+      const k = 1 - this.pop.open;
+      mesh.position.set(from[0] * k, from[1] * k, from[2] * k);
+      mesh.visible = this.pop.open > 0.02;
+    }
     // Kedi rüzgârda ve virajda dengesini bulur.
     this.cat.rotation.set(-this.roll * 2.2, -this.dive * 2 - Math.min(0.2, motion.speed * 0.005), Math.sin(this.time * 0.7) * 0.25 - motion.steer * 0.9);
+    if (this.boat) {
+      // Dalgada hafifçe yalpalar.
+      const calm = this.calm ? 0 : 1;
+      this.frame.position.z = Math.sin(this.time * 0.9) * 0.14 * calm - 0.2;
+      this.body.rotation.x = Math.sin(this.time * 0.7) * 0.012 * calm - motion.spin * motion.ahead * 0.035;
+      this.body.rotation.y = Math.sin(this.time * 0.55 + 1) * 0.008 * calm;
+    }
+    this.rail?.poses.forEach((c, i) => {
+      if (!i) return;
+      this.wagons[i - 1].position.set(c.x, c.y, c.z + 0.02);
+      this.wagons[i - 1].rotation.set(0, -c.pitch, c.angle, "ZYX");
+    });
+    if (this.tail) {
+      const hitch = spec.length / 2 + 0.55;
+      this.tail.heading += Math.sin(motion.heading - this.tail.heading) * (motion.ahead * dt) / 5.2;
+      this.tail.node.position.set(motion.x - Math.cos(motion.heading) * hitch, motion.y - Math.sin(motion.heading) * hitch, motion.z);
+      this.tail.node.rotation.set(0, -motion.pitch, this.tail.heading, "ZYX");
+    }
     this.blob.position.set(motion.x, motion.y, motion.z + 0.03);
     this.blob.rotation.z = motion.heading;
-    this.blob.visible = !motion.airborne && !this.sunk;
+    this.blob.visible = !motion.airborne && !this.sunk && !this.boat && !this.rail?.spec.air;
     this.mat.self.uniforms.uStop.value = this.pedals.brake > 0.1 || this.pedals.hand ? 1 : 0;
     // Köprüde gölge yere değil tabliyeye düşer; orada yalnız alttaki karanlık kalır.
-    this.mat.selfShade.visible = motion.z < 0.4 && !this.sunk;
+    this.mat.selfShade.visible = motion.z < 0.4 && motion.z > -0.4 && !this.sunk;
 
-    if (motion.slip > 0.22 && motion.paved && !motion.airborne) {
+    if (motion === this.car && motion.slip > 0.22 && motion.paved && !motion.airborne) {
       const [c, s] = [Math.cos(motion.heading), Math.sin(motion.heading)];
       const back = -spec.base / 2;
       for (const [k, side] of [-1, 1].entries()) {
@@ -969,8 +1473,9 @@ export class DriveWorld {
     const [jx, jz] = [Math.sin(this.time * 61) * tremble, Math.sin(this.time * 47 + 1) * tremble];
     const yaw = this.yaw + (this.behind ? Math.PI : this.lookYaw);
     const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
-    const z = Math.max(0, motion.z);
-    if (this.view === "hood") {
+    const z = this.rail ? motion.z : Math.max(0, motion.z);
+    const { rail } = this;
+    if (this.view === "hood" || (rail && this.below)) {
       const [hc, hs] = [Math.cos(motion.heading), Math.sin(motion.heading)];
       const at = spec.length > 6 ? spec.length * 0.47 : spec.length * 0.1;
       const high = spec.length > 6 ? spec.height * 0.62 : spec.height * 0.86;
@@ -978,13 +1483,23 @@ export class DriveWorld {
       this.lens.set(this.eye.x + c * 20, this.eye.y + s * 20, this.eye.z - 0.9 + Math.sin(motion.pitch) * 20 - this.lookPitch * 14);
       this.body.visible = spec.length <= 6;
       this.cat.visible = false;
+      if (rail) {
+        // Makinist camı; arkaya bakınca vagonun içi değil, tünelin gerisi görünür.
+        const nose = this.behind ? -rail.total + spec.length / 2 - 0.6 : spec.length / 2 + 0.25;
+        this.eye.set(motion.x + hc * nose, motion.y + hs * nose, z + Math.min(2.5, spec.height * 0.72) + jz);
+        this.lens.set(this.eye.x + c * 20, this.eye.y + s * 20, this.eye.z - 1.1 + Math.sin(motion.pitch) * 20 * (this.behind ? -1 : 1) - this.lookPitch * 14);
+      } else if (this.boat) {
+        this.eye.set(motion.x + hc * 9.5, motion.y + hs * 9.5, 12.4 + jz);
+        this.lens.set(this.eye.x + c * 20, this.eye.y + s * 20, 9.6 - this.lookPitch * 14);
+      }
     } else {
       this.body.visible = this.cat.visible = true;
       const wide = this.view === "far";
-      const long = (spec.length * 0.62 + 3.3 + motion.speed * 0.035) * (wide ? 2.5 : 1) * (portrait ? 1.18 : 1);
-      const pitch = (wide ? 0.42 : 0.17) + this.lookPitch - motion.pitch * 0.5;
+      const train = rail ? (rail.spec.air ? 15 : Math.min(46, rail.total * 0.52 + 9)) : 0;
+      const long = (train || spec.length * (this.boat ? 0.95 : spec.length > 9 ? 0.92 : 0.62) + 3.3 + motion.speed * 0.035) * (wide ? (train || this.boat ? 1.8 : 2.5) : 1) * (portrait ? 1.18 : 1);
+      const pitch = (wide ? 0.42 : rail?.spec.air ? 0.1 : train ? 0.3 : this.boat ? 0.24 : spec.length > 9 ? 0.24 : 0.17) + this.lookPitch - motion.pitch * 0.5;
       const [bx, by] = [motion.x - c * long * Math.cos(pitch), motion.y - s * long * Math.cos(pitch)];
-      const free = z > 1.2 ? 1 : this.terrain.sight(motion.x, motion.y, bx, by);
+      const free = z > 1.2 || train || this.boat ? 1 : this.terrain.sight(motion.x, motion.y, bx, by);
       // Duvara yaslanınca kamera hemen yaklaşır, açılınca yavaşça uzaklaşır.
       const room = free < 1 ? Math.max(0.28, free * 0.9) : 1;
       this.far += (room - this.far) * ease(room < this.far ? 14 : 2);
@@ -995,10 +1510,21 @@ export class DriveWorld {
       const look = wide ? 3 : 5.5;
       this.lens.set(motion.x + c * look, motion.y + s * look, z + Math.min(spec.height * 0.72, 1.6) + Math.sin(motion.pitch) * look * 0.7);
     }
+    // Göz yerin altına inince şehir kapanır, tünel açılır; tam ağızda ekran bir an kararır.
+    this.below = !!rail && !rail.spec.air && motion.z < -2.4;
+    const under = this.below && this.eye.z < -0.2;
+    this.town.visible = this.halts.group.visible = !under;
+    if (this.tunnel) this.tunnel.group.visible = this.below || motion.z < -0.3;
+    if (rail && under) this.halts.group.visible = true;
+    const mouth = rail && this.tunnel ? Math.max(0, 1 - Math.abs(motion.z + 2.6) / 1.5) : 0;
+    this.curtain.material.uniforms.uDark.value = mouth;
+    this.curtain.visible = mouth > 0.01;
     camera.position.copy(this.eye);
-    // Araba seçilirken alttaki panelin üstünde kalsın.
-    if (!this.started) this.lens.z -= portrait ? 1.7 : 1.25;
     camera.lookAt(this.lens);
+    // Araba seçilirken görüntü yukarı kayar: araba alttaki panelin üstünde kalır.
+    this.raised += ((this.started ? 0 : portrait ? 0.17 : 0.2) - this.raised) * ease(4);
+    if (this.raised > 0.002) camera.setViewOffset(1000 * camera.aspect, 1000, 0, 1000 * this.raised, 1000 * camera.aspect, 1000);
+    else if (camera.view?.enabled) camera.clearViewOffset();
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }
@@ -1098,22 +1624,44 @@ export class DriveWorld {
       const d = Math.hypot(m.x - motion.x, m.y - motion.y) / (m.r + 150);
       if (d < best) [near, best] = [m.place, d];
     }
-    const goal = this.target && this.monuments.find((m) => m.place === this.target);
+    const { goal, route, job } = this;
+    const [gx, gy] = goal ? this.local(goal.lon, goal.lat) : [0, 0];
+    const left = route ? route.track.length - route.s : Math.hypot(gx - motion.x, gy - motion.y);
+    // Dönüşün adı, dönülünce girilecek yolun adıdır.
+    const turn = route?.turns.find((tn) => tn.at > route.s - 6);
+    const exit = turn && beat && turn.at - route!.s < 900 ? route!.track.spot(Math.min(route!.track.length, turn.at + 32)) : null;
+    if (exit) this.exit = { at: turn!.at, street: this.terrain.address(exit.x, exit.y).street };
+    const engine = motion === this.car ? this.spec.engine : null;
     this.events.report({
       speed: Math.abs(motion.ahead) * 3.6,
+      revs: engine ? Math.min(1, motion.rpm / engine.red) : Math.min(1, Math.abs(motion.load)),
+      gear: !engine ? "" : motion.gear < 0 ? "R" : engine.gears.length < 2 ? "D" : String(motion.gear),
       ...this.address,
       near,
-      target: goal ? { place: goal.place, distance: Math.max(0, Math.hypot(goal.x - motion.x, goal.y - motion.y) - goal.r), turn: wrap(this.yaw - Math.atan2(goal.y - motion.y, goal.x - motion.x)) } : null,
+      target: goal ? { distance: left, turn: wrap(this.yaw - Math.atan2(gy - motion.y, gx - motion.x)), seconds: route ? (route.seconds * left) / route.track.length : 0 } : null,
+      next: turn ? { way: turn.way, distance: Math.max(0, turn.at - route!.s), street: this.exit.at === turn.at ? this.exit.street : "" } : null,
+      job: job && {
+        stop: job.shift.phase === "start" ? job.stops[0].name : job.shift.stop.name,
+        left: job.shift.left,
+        index: job.shift.next,
+        total: job.stops.length,
+        phase: job.shift.phase,
+        aboard: job.shift.aboard,
+        comfort: job.shift.comfort,
+        late: job.shift.phase === "drive" ? job.shift.seconds - job.shift.stop.due : job.shift.late,
+        hold: job.shift.hold,
+      },
       reversing: motion.ahead < -0.5,
       sunk: this.sunk > 0,
     });
   }
+  private exit = { at: -1, street: "" };
 
   /** Haritacık: çevredeki yollar, gidiş yönü yukarıda. */
   chart(paper: CanvasRenderingContext2D, size: number) {
     const { motion, terrain } = this;
     const night = this.uniforms.uNight.value > 0.5;
-    const metres = 210 + motion.speed * 5;
+    const metres = this.boat ? 900 : this.rail ? 420 : 210 + motion.speed * 5;
     const scale = size / 2 / metres;
     paper.setTransform(1, 0, 0, 1, 0, 0);
     paper.fillStyle = night ? "#16212a" : "#e3ddd0";
@@ -1159,12 +1707,27 @@ export class DriveWorld {
       paper.fill();
     };
     for (const m of this.traffic.spots) dot(m.x - motion.x, m.y - motion.y, size * 0.011, night ? "#93a5ae" : "#7b8a91");
-    const goal = this.target && this.monuments.find((m) => m.place === this.target);
-    if (goal) {
-      const [dx, dy] = [goal.x - motion.x, goal.y - motion.y];
+    const job = this.job;
+    const line = this.route?.track ?? job?.track;
+    if (line) {
+      const from = this.route?.s ?? (job ? line.find(motion.x, motion.y).s : 0);
+      paper.beginPath();
+      for (let d = -60; d < range * 1.6; d += 14) {
+        const p = line.spot(Math.min(line.length, Math.max(0, from + d)));
+        paper.lineTo(p.x - motion.x, p.y - motion.y);
+      }
+      paper.lineWidth = (size * 0.034) / scale;
+      paper.strokeStyle = job ? job.plan.color : "#2f9bff";
+      paper.stroke();
+    }
+    const next = job ? (job.plan.mode === "ferry" ? job.docks : job.stops)[Math.min(job.shift.next, job.stops.length - 1)] : null;
+    const [tx, ty] = this.goal ? this.local(this.goal.lon, this.goal.lat) : [0, 0];
+    const mark = next ?? (this.goal && { x: tx, y: ty });
+    if (mark) {
+      const [dx, dy] = [mark.x - motion.x, mark.y - motion.y];
       const k = Math.min(1, (metres * 0.72) / Math.hypot(dx, dy));
       dot(dx * k, dy * k, size * 0.052, "#ffffff");
-      dot(dx * k, dy * k, size * 0.037, "#cf1f2e");
+      dot(dx * k, dy * k, size * 0.037, job ? job.plan.color : "#cf1f2e");
     }
   }
 }

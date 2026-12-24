@@ -23,9 +23,9 @@ export function SaveBar({ id, place, children }: { id: FavoriteKey; place?: LatL
   return (
     <div className="save-bar">
       {children}
-      <button type="button" aria-pressed={on} onClick={() => settings.toggleFavorite(id)}>
+      <button type="button" className="keep" aria-pressed={on} aria-label={t(on ? "Favorilerde" : "Favorilere ekle")} onClick={() => settings.toggleFavorite(id)}>
         <Icon name="star" />
-        {on ? t("Favorilerde") : t("Favorilere ekle")}
+        <span>{on ? t("Favorilerde") : t("Favorilere ekle")}</span>
       </button>
       {spot && (
         <>

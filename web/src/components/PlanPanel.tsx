@@ -494,7 +494,19 @@ function Results(props: {
                 }}
               />
             }
-            view={arriveBy == null && !wholeDay && !line && !directOnly ? <Scenic plan={plan} from={props.from} to={props.to} now={now} mood={props.mood} onMood={props.onMood} /> : null}
+            view={
+              <>
+                {arriveBy == null && !wholeDay && !line && !directOnly && <Scenic plan={plan} from={props.from} to={props.to} now={now} mood={props.mood} onMood={props.onMood} />}
+                <a className="self-drive" href={href({ view: "drive", at: props.from, to: props.to })}>
+                  <Icon name="car" />
+                  <span>
+                    {t("Kendin sür")}
+                    <small>{t("Arabanla 3D İstanbul'da git")}</small>
+                  </span>
+                  <Icon name="next" />
+                </a>
+              </>
+            }
             when={arriveBy == null && !wholeDay && !line && !directOnly ? <When plan={plan} from={props.from} to={props.to} now={now} current={current} onPick={(x) => setPicked(keyOf(x))} /> : null}
             onWatch={(fare) => {
               setPicked(keyOf(j));

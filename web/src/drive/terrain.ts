@@ -1,7 +1,7 @@
 /** İnen karoların üstünde "burada ne var" soruları: yol, duvar, su, sokak adı. */
-import { DECKS, lift } from "./decks";
-import { foot, type GroundTile, type Line, WET } from "./ground";
-import { look } from "./grid";
+import { DECKS, lift } from "./decks.ts";
+import { foot, type GroundTile, type Line, WET } from "./ground.ts";
+import { look } from "./grid.ts";
 
 export interface Spot {
   tile: GroundTile;
@@ -18,21 +18,56 @@ export interface Land {
   /** Haritacıkta karonun suyu; ilk çizimde boyanır. */
   lagoon?: HTMLCanvasElement;
 }
-/** Kendi modelimiz olan yapının tabanı. */
+/** Kendi modelimiz olan yapının yere basan yerleri: bir metrelik gözler. Kutusuna değil duvarına çarpılır. */
 export interface Footing {
   x: number;
   y: number;
-  /** Dört kenar: x0, y0, x1, y1... */
-  walls: number[];
   reach: number;
+  cells: Set<number>;
+}
+const slot = (ix: number, iy: number) => (ix + 1024) * 2048 + iy + 1024;
+
+/** Modelin tampon hizasından geçen üçgenlerini gözlere yazar. `at`: modelin köşesini sahneye taşır. */
+export function footprint(position: ArrayLike<number>, x: number, y: number, turn: number): Footing {
+  const cells = new Set<number>();
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  let reach = 0;
+  for (let i = 0; i < position.length; i += 9) {
+    const z = [position[i + 2], position[i + 5], position[i + 8]];
+    // Alçak basamak ve çim engel değildir; saçak ve kubbe de tamponun üstündedir.
+    if (Math.max(...z) < 0.75 || Math.min(...z) > 2.2) continue;
+    const long = Math.max(...[0, 3, 6].map((k) => Math.hypot(position[i + k] - position[i + ((k + 3) % 9)], position[i + k + 1] - position[i + ((k + 4) % 9)], position[i + k + 2] - position[i + ((k + 5) % 9)])));
+    const n = Math.min(160, Math.ceil(long / 0.55) + 1);
+    for (let u = 0; u <= n; u++)
+      for (let v = 0; v <= n - u; v++) {
+        const [p, q] = [u / n, v / n];
+        const mix = (k: number) => position[i + k] * (1 - p - q) + position[i + 3 + k] * p + position[i + 6 + k] * q;
+        const h = mix(2);
+        if (h < 0.55 || h > 2.2) continue;
+        const [lx, ly] = [mix(0), mix(1)];
+        const [wx, wy] = [lx * c - ly * s, lx * s + ly * c];
+        cells.add(slot(Math.floor(wx), Math.floor(wy)));
+        reach = Math.max(reach, Math.hypot(wx, wy) + 1.5);
+      }
+  }
+  return { x, y, reach, cells };
+}
+/** Gözün sahnedeki ortaları. */
+export function* cellsOf(f: Footing): Generator<[number, number]> {
+  for (const k of f.cells) yield [f.x + Math.floor(k / 2048) - 1024 + 0.5, f.y + (k % 2048) - 1024 + 0.5];
 }
 
 export class Terrain {
   readonly tiles = new Map<string, Land>();
   footings: Footing[] = [];
+  /** Çizilmeyen ağaç, direk ve park etmiş araba çarpılmaz da: görünmez engel kalmaz. */
+  hidden: (x: number, y: number) => boolean = () => false;
 
   /** `base`: sıfır noktasının sahnedeki yeri; köprüler sahne metresiyle tanımlı. */
-  constructor(readonly base: [number, number]) {}
+  readonly base: [number, number];
+  constructor(base: [number, number]) {
+    this.base = base;
+  }
 
   add(key: string, tile: GroundTile) {
     this.tiles.set(key, { tile });
@@ -69,7 +104,7 @@ export class Terrain {
     for (const [{ tile }, u, v] of this.near(x, y, reach)) {
       for (let i = 0; i < tile.segmentLine.length; i++) {
         const info = tile.lines[tile.segmentLine[i]];
-        if (info.rank < rank || info.deck >= 0) continue;
+        if (info.rank < rank || info.lanes < 1 || info.deck >= 0) continue;
         const [d, t] = foot(tile.segments, i, u, v);
         if (d < (best?.d ?? reach)) best = { tile, line: tile.segmentLine[i], info, segment: i, t, d };
       }
@@ -102,6 +137,12 @@ export class Terrain {
     return { z: high, paved, bridge: high > 1.2 };
   }
 
+  /** Burası kara mı; karosu inmemiş yer sayılmaz. */
+  dry(x: number, y: number): boolean {
+    for (const _ of this.near(x, y, 0)) return !this.wet(x, y);
+    return false;
+  }
+
   /** Ayağın altı deniz mi; köprüdeyken değil. */
   wet(x: number, y: number): boolean {
     for (const [{ tile }, u, v] of this.near(x, y, 0)) {
@@ -123,6 +164,14 @@ export class Terrain {
       hit((p.x - x) / d, (p.y - y) / d, over);
       return;
     }
+    // Rampanın toprak dolgusu yandan geçit vermez; yolun kendisinden girilince araba zaten üstündedir.
+    for (const s of this.roads(x, y, r + 0.35)) {
+      const h = this.deck(s.info, x, y);
+      if (h < z + 1.6 || h > 7.3) continue;
+      const p = this.point(s);
+      const d = Math.max(s.d, 0.05);
+      hit((x - p.x) / d, (y - p.y) / d, Math.min(0.8, s.info.half + 0.35 + r - s.d));
+    }
     const wall = (a: ArrayLike<number>, i: number, u: number, v: number) => {
       const [ax, ay, bx, by] = [a[i * 4], a[i * 4 + 1], a[i * 4 + 2], a[i * 4 + 3]];
       const [dx, dy] = [bx - ax, by - ay];
@@ -132,7 +181,7 @@ export class Terrain {
       const [nx, ny] = [dy / l, -dx / l];
       const out = (u - ax) * nx + (v - ay) * ny;
       if (t >= 0 && t <= 1) {
-        if (out < r && out > -1.6) hit(nx, ny, r - out);
+        if (out < r && out > -1.1) hit(nx, ny, r - out);
         return;
       }
       const [px, py] = t < 0 ? [ax, ay] : [bx, by];
@@ -147,11 +196,27 @@ export class Terrain {
         const car = posts[i * 4] !== posts[i * 4 + 2] || posts[i * 4 + 1] !== posts[i * 4 + 3];
         const thick = car ? 0.86 : 0.2;
         if (d >= r + thick || d < 0.01) return;
+        if (this.hidden((posts[i * 4] + posts[i * 4 + 2]) / 2 + tile.corner[0], (posts[i * 4 + 1] + posts[i * 4 + 3]) / 2 + tile.corner[1])) return;
         const [px, py] = [posts[i * 4] + (posts[i * 4 + 2] - posts[i * 4]) * t, posts[i * 4 + 1] + (posts[i * 4 + 3] - posts[i * 4 + 1]) * t];
         hit((u - px) / d, (v - py) / d, r + thick - d);
       });
     }
-    for (const f of this.footings) if (Math.hypot(x - f.x, y - f.y) < f.reach) for (let i = 0; i < f.walls.length / 4; i++) wall(f.walls, i, x, y);
+    for (const f of this.footings) {
+      if (Math.hypot(x - f.x, y - f.y) > f.reach + r) continue;
+      const [u, v] = [x - f.x, y - f.y];
+      let best: [number, number, number] | null = null;
+      for (let ix = Math.floor(u - r); ix <= Math.floor(u + r); ix++)
+        for (let iy = Math.floor(v - r); iy <= Math.floor(v + r); iy++) {
+          if (!f.cells.has(slot(ix, iy))) continue;
+          const [dx, dy] = [u - Math.min(ix + 1, Math.max(ix, u)), v - Math.min(iy + 1, Math.max(iy, v))];
+          const d = Math.hypot(dx, dy);
+          if (d >= r || (best && r - d < best[2])) continue;
+          // Yapı yola biniyorsa yol açık kalır.
+          if (this.roads(f.x + ix + 0.5, f.y + iy + 0.5, -0.2).some((s) => s.info.rank > 1)) continue;
+          best = d > 0.01 ? [dx / d, dy / d, r - d] : [u / Math.hypot(u, v), v / Math.hypot(u, v), r];
+        }
+      if (best) hit(...best);
+    }
   }
 
   /** Duvar, bakışı kesiyor mu: kameranın gidebileceği oran, 0..1. */
@@ -172,7 +237,11 @@ export class Terrain {
       for (const k of [0, 0.5, 1]) look(tile.wallGrid, u + dx * k, v + dy * k, (i) => seen.add(i));
       for (const i of seen) cross(tile.walls, i, tile.corner[0], tile.corner[1]);
     }
-    for (const f of this.footings) if (Math.hypot(x0 - f.x, y0 - f.y) < f.reach + 20) for (let i = 0; i < f.walls.length / 4; i++) cross(f.walls, i, 0, 0);
+    for (const f of this.footings) {
+      if (Math.hypot(x0 - f.x, y0 - f.y) > f.reach + 20) continue;
+      const n = Math.ceil(Math.hypot(dx, dy));
+      for (let i = 1; i <= n && i / n < free; i++) if (f.cells.has(slot(Math.floor(x0 + (dx * i) / n - f.x), Math.floor(y0 + (dy * i) / n - f.y)))) free = (i - 1) / n;
+    }
     return free;
   }
 

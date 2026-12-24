@@ -4,7 +4,7 @@
  */
 import type { VectorTile } from "@mapbox/vector-tile";
 import earcut from "earcut";
-import { buildWater, hash, houses, Mesh, type P, plantTrees, type Plot, polygons, raise, type WaterTile } from "../alive/city/build.ts";
+import { area, buildWater, hash, type House, houses, inside, Mesh, type P, plantTrees, type Plot, polygons, raise, type WaterTile } from "../alive/city/build.ts";
 import { clip } from "../engine/streets.ts";
 import { DECKS, deckOf, lift } from "./decks.ts";
 import { type Grid, look, makeGrid } from "./grid.ts";
@@ -110,7 +110,7 @@ interface Kind {
   walk: number;
   speed: number;
 }
-const KINDS: Record<string, Kind> = {
+export const KINDS: Record<string, Kind> = {
   motorway: { rank: 7, wide: [11.8, 22], lanes: [3, 6], walk: 0, speed: 25 },
   trunk: { rank: 6, wide: [11.2, 20], lanes: [3, 6], walk: 1.4, speed: 21 },
   busway: { rank: 6, wide: [4.4, 8.4], lanes: [1, 2], walk: 0, speed: 16 },
@@ -142,16 +142,18 @@ interface Way {
 
 function waysOf(tile: VectorTile, job: GroundJob, corner: P, size: number): Way[] {
   const out: Way[] = [];
-  const add = (layer: string, pick: (p: Record<string, unknown>) => Omit<Way, "points" | "cut" | "deck" | "room"> | null) => {
+  const add = (layer: string, pick: (p: Record<string, unknown>, long: number) => Omit<Way, "points" | "cut" | "deck" | "room"> | null) => {
     const source = tile.layers[layer];
     if (!source) return;
     const scale = size / source.extent;
     for (let i = 0; i < source.length; i++) {
       const f = source.feature(i);
       if (f.type !== 2) continue;
-      const made = pick(f.properties);
-      if (!made) continue;
       for (const line of f.loadGeometry()) {
+        let long = 0;
+        for (let k = 1; k < line.length; k++) long += Math.hypot(line[k].x - line[k - 1].x, line[k].y - line[k - 1].y) * scale;
+        const made = pick(f.properties, long);
+        if (!made) continue;
         let points: number[] = [];
         let entered = false;
         const close = (cut: boolean) => {
@@ -191,9 +193,12 @@ function waysOf(tile: VectorTile, job: GroundJob, corner: P, size: number): Way[
       }
     }
   };
-  add("transportation", (p) => {
+  add("transportation", (p, long) => {
     const kind = String(p.class);
-    if (p.brunnel === "tunnel" || p.access === "no") return null;
+    if (p.access === "no") return null;
+    const under = p.brunnel === "tunnel";
+    // Bina ya da meydan altından geçen kısa sokak yüzeyden sürer; uzun tünel çizilmez.
+    if (under && (long > 90 || !(KINDS[kind]?.rank > 1))) return null;
     if (kind === "path") return { kind, rank: 0, half: p.subclass === "steps" ? 1.4 : 1.25, lanes: 0, walk: 0, oneway: false, speed: 0, face: p.subclass === "steps" ? FACE.steps : FACE.path };
     if (kind === "rail" || kind === "transit") {
       const tram = p.subclass === "tram";
@@ -205,7 +210,8 @@ function waysOf(tile: VectorTile, job: GroundJob, corner: P, size: number): Way[
     if (!k) return null;
     const oneway = Number(p.oneway ?? 0) !== 0;
     const ramp = !!p.ramp;
-    const lanes = ramp ? 1 : k.lanes[oneway ? 0 : 1];
+    // Metrobüs yolunda şerit sayısı sıfırdır: trafik oraya girmez.
+    const lanes = kind === "busway" ? 0 : ramp ? 1 : k.lanes[oneway ? 0 : 1];
     const face = kind === "busway" ? FACE.busway : kind === "track" ? FACE.dirt : k.rank < 2 ? FACE.plain : lanes + (oneway ? 0 : FACE.twoWay);
     return { kind, rank: k.rank, half: (ramp ? NARROW : k.wide[oneway ? 0 : 1]) / 2, lanes, walk: k.walk, oneway, speed: ramp ? Math.min(k.speed, 12) : k.speed, face };
   });
@@ -383,6 +389,192 @@ function flood(tile: VectorTile, size: number): Uint8Array {
   return out;
 }
 
+/** Yolun her cinsinin inebileceği en dar yarı genişlik, metre. */
+const LEAST = [0, 0, 1.7, 2.3, 2.7, 2.9, 3.6, 3.6];
+
+/**
+ * Haritada yolun genişliği yazmaz, cinsinden tahmin edilir. Eski mahallelerde sokak daha dardır: iki yandaki
+ * binaların arasında gerçekten kalan yere indirilir, kaldırım da ona göre daralır.
+ */
+function fitRoads(ways: Way[], all: House[], size: number) {
+  const rough: number[] = [];
+  for (const { rings, properties } of all) {
+    if (Number(properties.render_min_height ?? 0) > 2.6) continue;
+    rings[0].forEach((p, i) => {
+      const q = rings[0][(i + 1) % rings[0].length];
+      if (Math.hypot(q[0] - p[0], q[1] - p[1]) > 0.05) rough.push(p[0], p[1], q[0], q[1]);
+    });
+  }
+  const grid = makeGrid(rough, size, () => 10);
+  apart(ways, size);
+  for (const w of ways) {
+    if (w.rank < 1 || w.deck >= 0) continue;
+    const gaps: number[] = [];
+    for (let i = 2; i < w.points.length; i += 2) {
+      const [ax, ay, bx, by] = w.points.slice(i - 2, i + 2);
+      const l = Math.hypot(bx - ax, by - ay);
+      const n = Math.max(1, Math.round(l / 5));
+      for (let k = 0; k < n; k++) {
+        const [x, y] = [ax + ((bx - ax) * (k + 0.5)) / n, ay + ((by - ay) * (k + 0.5)) / n];
+        let near = 10;
+        look(grid, x, y, (e) => (near = Math.min(near, foot(rough, e, x, y)[0])));
+        gaps.push(near);
+      }
+    }
+    gaps.sort((a, b) => a - b);
+    // Tek bir çıkıntı bütün sokağı daraltmaz; o bina geri çekilir.
+    const room = gaps[Math.floor(gaps.length * 0.22)] ?? 10;
+    const half = Math.min(w.half, Math.max(Math.min(LEAST[w.rank], w.half), room - 0.25));
+    w.walk = Math.min(w.walk, Math.max(w.walk && 0.3, room - half - 0.05));
+    if (half < w.half - 0.05) {
+      w.half = half;
+      const lanes = Math.max(1, Math.min(w.lanes, Math.floor((half * 2) / 2.5)));
+      if (w.lanes && w.face < FACE.walk) {
+        w.lanes = w.oneway ? lanes : Math.max(2, lanes - (lanes % 2));
+        w.face = w.rank < 2 ? FACE.plain : w.lanes + (w.oneway ? 0 : FACE.twoWay);
+      }
+    }
+  }
+}
+
+/** Yan yana giden yollar (bölünmüş yol, yan yol, metrobüs) birbirinin üstüne çizilmez: aradaki yeri paylaşırlar. */
+function apart(ways: Way[], size: number) {
+  const segments: number[] = [];
+  const owner: number[] = [];
+  ways.forEach((w, k) => {
+    if (w.rank < 2) return;
+    for (let i = 2; i < w.points.length; i += 2) {
+      segments.push(...w.points.slice(i - 2, i + 2));
+      owner.push(k);
+    }
+  });
+  const grid = makeGrid(segments, size, () => 24);
+  const limit = ways.map((w, k) => {
+    if (w.rank < 3) return w.half;
+    const rooms: number[] = [];
+    let count = 0;
+    for (let i = 2; i < w.points.length; i += 2) {
+      const [ax, ay, bx, by] = w.points.slice(i - 2, i + 2);
+      const l = Math.hypot(bx - ax, by - ay);
+      const n = Math.max(1, Math.round(l / 14));
+      for (let q = 0; q < n; q++) {
+        const [x, y] = [ax + ((bx - ax) * (q + 0.5)) / n, ay + ((by - ay) * (q + 0.5)) / n];
+        let room = w.half;
+        count++;
+        look(grid, x, y, (e) => {
+          const o = owner[e];
+          if (o === k) return;
+          const [d] = foot(segments, e, x, y);
+          const [ox, oy] = [segments[e * 4 + 2] - segments[e * 4], segments[e * 4 + 3] - segments[e * 4 + 1]];
+          // Birleşen bağlantı yolu uca doğru yaklaşır; yalnız gerçekten koşut giden sayılır.
+          if (d < 3 || Math.abs((ox * (bx - ax) + oy * (by - ay)) / (l * Math.hypot(ox, oy) || 1)) < 0.985) return;
+          room = Math.min(room, ((d - 0.4) * w.half) / (w.half + ways[o].half));
+        });
+        if (room < w.half) rooms.push(room);
+      }
+    }
+    if (rooms.length < count * 0.4) return w.half;
+    rooms.sort((a, b) => a - b);
+    return Math.max(Math.min(w.half, LEAST[w.rank] * 0.85), rooms[Math.floor(rooms.length * 0.3)]);
+  });
+  ways.forEach((w, k) => (w.half = limit[k]));
+}
+
+/** Halkanın bir doğrunun yalnız bir yanında kalan bölümü. */
+function slice(ring: P[], nx: number, ny: number, c: number): P[] {
+  const out: P[] = [];
+  ring.forEach((q, i) => {
+    const p = ring[(i + ring.length - 1) % ring.length];
+    const [a, b] = [p[0] * nx + p[1] * ny - c, q[0] * nx + q[1] * ny - c];
+    if (a >= 0 !== b >= 0) out.push([p[0] + ((q[0] - p[0]) * a) / (a - b), p[1] + ((q[1] - p[1]) * a) / (a - b)]);
+    if (b >= 0) out.push(q);
+  });
+  return out;
+}
+const middle = (ring: P[]): P => [ring.reduce((sum, p) => sum + p[0], 0) / ring.length, ring.reduce((sum, p) => sum + p[1], 0) / ring.length];
+
+/**
+ * Araba yolunda bina durmaz. İçinden yol geçen bina o yolun iki yanına ayrılır; köşesi taşan geri çekilir.
+ * Rengi değişmesin diye parçalar binanın eski merkezini anahtar taşır.
+ */
+function makeWay(house: House, segments: number[], owner: number[], lines: Line[], grid: Grid): House[] {
+  const near = new Set<number>();
+  const ring = house.rings[0];
+  const gather = (x: number, y: number) => look(grid, x, y, (i) => lines[owner[i]].rank > 1 && lines[owner[i]].deck < 0 && near.add(i));
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 12);
+    for (let k = 0; k < n; k++) gather(p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n);
+  });
+  gather(...house.center);
+  if (!near.size) return [house];
+  const key = house.key ?? house.center;
+
+  let pieces: P[][] = [ring];
+  for (const i of near) {
+    const [ax, ay, bx, by] = segments.slice(i * 4, i * 4 + 4);
+    const l = Math.hypot(bx - ax, by - ay);
+    if (l < 0.5) continue;
+    pieces = pieces.flatMap((piece) => {
+      let within = 0;
+      const n = Math.ceil(l / 1.5);
+      for (let k = 0; k <= n; k++) if (inside([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n], [piece])) within += 1.5;
+      if (within < 3) return [piece];
+      const [nx, ny] = [-(by - ay) / l, (bx - ax) / l];
+      const [c, wide] = [ax * nx + ay * ny, lines[owner[i]].half + 0.3];
+      return [slice(piece, nx, ny, c + wide), slice(piece, -nx, -ny, -c + wide)].filter((r) => r.length > 2 && area(r) > 14);
+    });
+  }
+  const whole = pieces.length === 1 && pieces[0] === ring;
+  const out: House[] = [];
+  for (const piece of pieces) {
+    let moved = false;
+    const bent: P[] = [];
+    const deep = (x: number, y: number): [number, number, number] | null => {
+      let worst: [number, number, number] | null = null;
+      for (const i of near) {
+        const [d, t] = foot(segments, i, x, y);
+        const over = lines[owner[i]].half + 0.18 - d;
+        if (over > (worst?.[2] ?? 0.02)) worst = [segments[i * 4] + (segments[i * 4 + 2] - segments[i * 4]) * t, segments[i * 4 + 1] + (segments[i * 4 + 3] - segments[i * 4 + 1]) * t, over];
+      }
+      return worst;
+    };
+    const [mx, my] = middle(piece);
+    const pushed = (p: P): P => {
+      let [x, y] = p;
+      for (let tries = 0; tries < 3; tries++) {
+        const hit = deep(x, y);
+        if (!hit) break;
+        moved = true;
+        let [dx, dy] = [x - hit[0], y - hit[1]];
+        const d = Math.hypot(dx, dy);
+        if (d < 0.05) [dx, dy] = [mx - x, my - y];
+        // Binanın gövdesi hangi yandaysa köşe o yana çekilir.
+        else if (dx * (mx - hit[0]) + dy * (my - hit[1]) < 0) [dx, dy] = [-dx, -dy];
+        const l = Math.hypot(dx, dy) || 1;
+        const k = hit[2] + (dx * (x - hit[0]) + dy * (y - hit[1]) < 0 ? 2 * d : 0);
+        [x, y] = [x + (dx / l) * k, y + (dy / l) * k];
+      }
+      return [x, y];
+    };
+    piece.forEach((p, i) => {
+      bent.push(pushed(p));
+      // Uzun duvar yola ortasından taşıyorsa orada da kırılır.
+      const q = piece[(i + 1) % piece.length];
+      const n = Math.floor(Math.hypot(q[0] - p[0], q[1] - p[1]) / 3.5);
+      for (let k = 1; k < n; k++) {
+        const m: P = [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n];
+        if (deep(...m)) bent.push(pushed(m));
+      }
+    });
+    if (!moved && whole) return [house];
+    const size = area(bent);
+    if (size < 12 || size < area(piece) * 0.3) continue;
+    out.push({ rings: whole ? [bent, ...house.rings.slice(1)] : [bent], properties: house.properties, center: middle(bent), area: size, key });
+  }
+  return out;
+}
+
 /** Tabelası olmayan yerler. */
 const MUTE = /^(bus|railway|entrance|gate|parking|motorcycle_parking|bicycle.*|bollard|toilets|waste_basket|recycling|drinking_water|atm|telephone|aerialway|ferry_terminal|cycle_barrier|lift_gate|stile|toll_booth|swimming.*|playground|park|garden|cemetery|place_of_worship|monument|castle|harbor|office|artwork|picnic_site|shelter|dog_park|pitch|stadium|basin)$/;
 
@@ -434,17 +626,37 @@ function shopSigns(tile: VectorTile, size: number, walls: number[], wallGrid: Gr
 }
 
 export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: number): GroundTile {
+  // --- Yollar önce: binalar yola göre yerini bilir
+  const ways = job.detail ? waysOf(tile, job, corner, size) : [];
+  const all = [...houses(tile, job, corner, size, true)];
+  if (job.detail) fitRoads(ways, all, size);
+  const roads = ways.filter((w) => w.rank > 0);
+  const segments: number[] = [];
+  const segmentLine: number[] = [];
+  const lines: Line[] = roads.map((w, k) => {
+    const first = segments.length / 4;
+    let length = 0;
+    for (let i = 2; i < w.points.length; i += 2) {
+      segments.push(w.points[i - 2], w.points[i - 1], w.points[i], w.points[i + 1]);
+      segmentLine.push(k);
+      length += Math.hypot(w.points[i] - w.points[i - 2], w.points[i + 1] - w.points[i - 1]);
+    }
+    return { first, count: segments.length / 4 - first, half: w.half, rank: w.rank, oneway: w.oneway, lanes: w.lanes, speed: w.speed, deck: w.deck, length };
+  });
+  const roadGrid = makeGrid(segments, size, (i) => lines[segmentLine[i]].half + 4);
+
   // --- Binalar: karo sekize sekiz parçaya bölünür, görünmeyen parça çizilmez
   const plots = new Map<number, Plot & { top: number }>();
   const distance = new Mesh();
   const scratch: Plot = { mesh: new Mesh(), skirt: [], skirtIndex: [] };
   const walls: number[] = [];
   const step = size / CHUNKS;
-  for (const house of houses(tile, job, corner, size, true)) {
+  const settled = job.detail ? all.flatMap((h) => makeWay(h, segments, segmentLine, lines, roadGrid)) : all;
+  for (const house of settled) {
     const [cx, cy] = house.center;
     let plot: Plot & { top?: number } = scratch;
     if (job.detail) {
-      const key = Math.min(CHUNKS - 1, Math.floor(-cy / step)) * CHUNKS + Math.min(CHUNKS - 1, Math.floor(cx / step));
+      const key = Math.min(CHUNKS - 1, Math.max(0, Math.floor(-cy / step))) * CHUNKS + Math.min(CHUNKS - 1, Math.max(0, Math.floor(cx / step)));
       plot = plots.get(key) ?? { mesh: new Mesh(), skirt: [], skirtIndex: [], top: 0 };
       plots.set(key, plot as Plot & { top: number });
     } else for (const list of Object.values(scratch.mesh)) if (list !== scratch.mesh.root) list.length = 0;
@@ -460,23 +672,6 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
     });
   }
   const wallGrid = makeGrid(walls, size, () => 4);
-
-  // --- Yollar
-  const ways = job.detail ? waysOf(tile, job, corner, size) : [];
-  const roads = ways.filter((w) => w.rank > 0);
-  const segments: number[] = [];
-  const segmentLine: number[] = [];
-  const lines: Line[] = roads.map((w, k) => {
-    const first = segments.length / 4;
-    let length = 0;
-    for (let i = 2; i < w.points.length; i += 2) {
-      segments.push(w.points[i - 2], w.points[i - 1], w.points[i], w.points[i + 1]);
-      segmentLine.push(k);
-      length += Math.hypot(w.points[i] - w.points[i - 2], w.points[i + 1] - w.points[i - 1]);
-    }
-    return { first, count: segments.length / 4 - first, half: w.half, rank: w.rank, oneway: w.oneway, lanes: w.lanes, speed: w.speed, deck: w.deck, length };
-  });
-  const roadGrid = makeGrid(segments, size, (i) => lines[segmentLine[i]].half + 4);
 
   const strips = new Strips();
   const [green, under, over] = [[], [], []] as number[][];
@@ -645,7 +840,8 @@ export function buildGround(tile: VectorTile, job: GroundJob, corner: P, size: n
       place(5.7, 11, (x, y, a, n) => {
         if ((n + 2) * 5.7 + 11 > lines[k].length) return;
         for (const s of [-1, 1]) {
-          const p = beside(x, y, a, s * (w.half + 0.55));
+          // Dar sokakta park eden araba tamamen kaldırıma çıkar; geniş yolda yarısı yoldadır.
+          const p = beside(x, y, a, s * (w.half + (w.half < 2.9 ? 1 : 0.6)));
           const roll = hash(p[0] * 1.3, p[1] * 0.7);
           // Boş yerler de öbek öbek olur: garaj ağzı, dükkân önü.
           if (roll > busy * (hash(Math.floor(p[0] / 40), Math.floor(p[1] / 40)) < 0.3 ? 0.35 : 1.25)) continue;

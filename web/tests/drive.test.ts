@@ -4,36 +4,74 @@ import type { VectorTile } from "@mapbox/vector-tile";
 import { DECKS, deckOf, lift } from "../src/drive/decks.ts";
 import { makeGrid, look } from "../src/drive/grid.ts";
 import { buildGround, FACE, foot, type GroundJob, WET } from "../src/drive/ground.ts";
+import { BoatMotion } from "../src/drive/boat.ts";
+import { blend, engineLoop, VOICES } from "../src/drive/engine.ts";
+import { CARS, carOf } from "../src/drive/garage.ts";
 import { Motion, type Pedals, type Surroundings } from "../src/drive/physics.ts";
+import { RailMotion } from "../src/drive/rail.ts";
+import { levels, Shift } from "../src/drive/shift.ts";
+import { Track } from "../src/drive/track.ts";
+import { StreetGraph } from "../src/engine/streets.ts";
 
-const TAXI = { length: 4.5, width: 1.82, base: 2.66, top: 50, pull: 7.4, grip: 9.4 };
+const TAXI = carOf("taksi");
 const open: Surroundings = { floor: () => ({ z: 0, paved: true }), hits: () => {} };
 const press = (p: Partial<Pedals>): Pedals => ({ gas: 0, brake: 0, steer: 0, hand: false, ...p });
 const run = (car: Motion, seconds: number, pedals: Pedals, world = open) => {
   for (let i = 0; i < seconds * 120; i++) car.step(1 / 120, pedals, world);
 };
 
-test("araba hızlanır, son hızını aşmaz, frenle durur ve geri gider", () => {
-  const car = new Motion(TAXI);
-  run(car, 5, press({ gas: 1 }));
-  assert.ok(car.ahead > 22, `beş saniyede ${car.ahead}`);
-  run(car, 60, press({ gas: 1 }));
-  assert.ok(car.ahead > 38 && car.ahead <= 50, `son hız ${car.ahead}`);
-  assert.ok(Math.abs(car.y) < 0.01, "düz gider");
-  run(car, 4, press({ brake: 1 }));
-  assert.ok(car.ahead < 0.5, "durur");
-  run(car, 3, press({ brake: 1 }));
-  assert.ok(car.ahead < -3 && car.ahead > -10, `geri ${car.ahead}`);
+test("her araba kendi gibi: hızlanır, durur, geri gider, düz kalır", () => {
+  const sprint = (id: Parameters<typeof carOf>[0]) => {
+    const car = new Motion(carOf(id));
+    let t = 0;
+    while (car.ahead < 100 / 3.6 && t < 40) {
+      car.step(1 / 120, press({ gas: 1 }), open);
+      t += 1 / 120;
+    }
+    assert.ok(Math.abs(car.y) < 0.01, `${id} düz gider`);
+    return t;
+  };
+  const times = CARS.map((c) => [c.id, sprint(c.id)] as const);
+  const of = (id: string) => times.find(([k]) => k === id)![1];
+  assert.ok(of("tesla") < of("mustang") && of("mustang") < of("broadway") && of("broadway") < of("otobus"), JSON.stringify(times));
+  for (const spec of CARS) {
+    const car = new Motion(spec);
+    car.vx = 20;
+    run(car, 6, press({ brake: 1 }));
+    assert.ok(car.ahead < 0 && car.ahead > -12, `${spec.id} durur, sonra geri gider: ${car.ahead}`);
+  }
 });
 
-test("sola kırınca sola döner; el freni kaydırır", () => {
-  const car = new Motion(TAXI);
-  run(car, 3, press({ gas: 1 }));
-  run(car, 1, press({ gas: 0.4, steer: 1 }));
-  assert.ok(car.heading > 0.3 && car.y > 0);
-  const calm = Math.abs(car.aside);
-  run(car, 0.6, press({ steer: 1, hand: true }));
-  assert.ok(Math.abs(car.aside) > calm + 1, "yana kayar");
+test("vitesler sırayla büyür, devir sınırı aşılmaz", () => {
+  for (const spec of CARS) {
+    const car = new Motion(spec);
+    let most = 0;
+    for (let i = 0; i < 120 * 30; i++) {
+      car.step(1 / 120, press({ gas: 1 }), open);
+      most = Math.max(most, car.gear);
+      assert.ok(car.rpm <= spec.engine.red * 1.06, `${spec.id} ${car.rpm}`);
+    }
+    assert.ok(most >= Math.min(spec.engine.gears.length, 3), `${spec.id} en çok ${most}`);
+  }
+});
+
+test("tam gaz tam direksiyonda hiçbir araba kendi çevresinde dönmez; arkadan itişli kayar", () => {
+  for (const spec of CARS) {
+    const car = new Motion(spec);
+    car.vx = 12;
+    for (let i = 0; i < 120 * 5; i++) {
+      car.step(1 / 120, press({ gas: 1, steer: 1 }), open);
+      if (car.ahead > 5) assert.ok(Math.abs(Math.atan2(car.aside, car.ahead)) < 1.1, `${spec.id} savruldu`);
+    }
+    assert.ok(car.heading > 0.8, `${spec.id} sola döner`);
+  }
+  const angle = (id: Parameters<typeof carOf>[0]) => {
+    const car = new Motion(carOf(id));
+    car.vx = 11;
+    run(car, 2.5, press({ gas: 1, steer: 1 }));
+    return Math.abs(Math.atan2(car.aside, car.ahead));
+  };
+  assert.ok(angle("charger") > angle("accord") + 0.12);
 });
 
 test("son hızda duvara giren araba öbür yana geçmez", () => {
@@ -45,7 +83,7 @@ test("son hızda duvara giren araba öbür yana geçmez", () => {
     },
   };
   const car = new Motion(TAXI);
-  car.vx = 50;
+  car.vx = 48;
   let hardest = 0;
   for (let i = 0; i < 120 * 6; i++) {
     car.crash = 0;
@@ -138,4 +176,132 @@ test("karo sınırındaki binayı iki karo örtüşmeden paylaşır", () => {
   };
   const [left, right] = [spread(house(0)), spread(house(4096))];
   assert.ok(Math.abs(left[1] - SIZE) < 1 && Math.abs(right[0]) < 1);
+});
+
+test("tek yön araba rotasında tutulur, yürüyüşte tutulmaz", () => {
+  const at = (x: number, y: number) => ({ lon: 29 + x / 84_000, lat: 41 + y / 110_996 });
+  const street = (points: number[], oneway = false) => ({ points, cost: 0.1, level: 0, steps: false, oneway });
+  // Kısa yol ters yönlü; araba çevreden dolanır.
+  const graph = new StreetGraph([street([200, 0, 0, 0], true), street([0, 0, 0, 150]), street([0, 150, 200, 150]), street([200, 150, 200, 0])]);
+  assert.ok(graph.drive(at(0, 0), at(200, 0), null, 30)!.distance > 450);
+  assert.ok(graph.drive(at(200, 0), at(0, 0), null, 30)!.distance < 210);
+  assert.ok(graph.walks(at(0, 0), [at(200, 0)])[0]!.distance < 210);
+});
+
+test("dönüşler doğru yöne söylenir, düz yol ve geniş kavis dönüş değildir", () => {
+  const right = new Track([[0, 0], [200, 0], [200, -200], [400, -200]]);
+  assert.deepEqual(right.turns().map((t) => t.way), ["right", "left"]);
+  assert.ok(Math.abs(right.turns()[0].at - 200) < 12);
+  const wide = new Track(Array.from({ length: 60 }, (_, i) => [Math.sin(i / 40) * 400, 400 - Math.cos(i / 40) * 400]));
+  assert.equal(wide.turns().length, 0);
+  const { s, d } = right.find(200, -100);
+  assert.ok(Math.abs(s - 300) < 0.1 && d < 0.1);
+});
+
+test("tren son noktayı geçemez, vagonlar rayda kalır", () => {
+  const track = new Track([[0, 0], [600, 0], [600, 600]]);
+  const train = new RailMotion({ cars: [15, 14, 15], width: 3, height: 3.6, pull: 1.2, brake: 1.3, top: 22 }, track, () => 0, 44, 1100);
+  for (let i = 0; i < 120 * 14; i++) train.step(1 / 120, press({ gas: 1 }));
+  assert.ok(train.ahead > 8 && train.ahead < 22, `${train.ahead}`);
+  for (const c of train.poses) assert.ok(track.find(c.x, c.y).d < 1.6);
+  for (let i = 0; i < 120 * 120; i++) train.step(1 / 120, press({ gas: 1 }));
+  assert.equal(train.s, 1100);
+});
+
+test("vapur karaya çıkmaz, ters makineyle durur", () => {
+  const boat = new BoatMotion({ length: 40, width: 9, height: 12, top: 11, pull: 0.55 });
+  for (let i = 0; i < 60 * 60; i++) boat.step(1 / 60, press({ gas: 1 }), open);
+  assert.ok(boat.ahead > 8 && boat.ahead < 12, `${boat.ahead}`);
+  let t = 0;
+  while (boat.ahead > 0.2 && t < 90) {
+    boat.step(1 / 60, press({ brake: 1 }), open);
+    t += 1 / 60;
+  }
+  assert.ok(t > 8 && t < 60, `${t} sn`);
+  const shore: Surroundings = { ...open, hits: (x, _y, _z, r, hit) => x + r > 2000 && hit(-1, 0, x + r - 2000) };
+  boat.place(1900, 0, 0);
+  for (let i = 0; i < 60 * 60; i++) boat.step(1 / 60, press({ gas: 1 }), shore);
+  assert.ok(boat.x < 1990);
+});
+
+test("vardiya: durakta yolcu biner, kaçan durak ve sert fren puan kırar", () => {
+  const stops = [0, 300, 600].map((at, i) => ({ name: `D${i}`, x: at, y: 0, at, due: i * 60, waiting: 5 }));
+  const play = (skip: boolean) => {
+    const shift = new Shift("road", stops);
+    let s = 0;
+    for (let i = 0; i < 60 * 400 && shift.phase !== "done"; i++) {
+      const target = skip && shift.next === 1 ? 600 : shift.stop.at;
+      const moving = shift.phase === "drive" && Math.abs(target - s) > 2;
+      if (moving) s += 10 / 60;
+      shift.step(1 / 60, s, 1, moving ? 10 : 0, skip && i === 900 ? -8 : 0, 0);
+    }
+    return shift.card();
+  };
+  const [good, bad] = [play(false), play(true)];
+  assert.deepEqual([good.stars, good.carried, good.missed], [3, 10, 0]);
+  assert.ok(bad.missed === 1 && bad.stars < 3 && bad.comfort < 100);
+});
+
+test("ray rampaları trenin çıkabileceği eğimdedir", () => {
+  const z = levels(Array.from({ length: 81 }, (_, i) => (i > 30 && i < 60 ? "under" : "open")), 50);
+  assert.ok(z(0) === 0 && z(2250) < -12.5);
+  for (let s = 0; s < 3990; s += 10) assert.ok(Math.abs(z(s + 10) - z(s)) / 10 < 0.1, `${s} m`);
+});
+
+test("motor döngüleri kesintisiz, dengeli ve birbirinden farklıdır", () => {
+  const shape = (id: keyof typeof VOICES) => {
+    const v = VOICES[id]!;
+    const wave = engineLoop(v, v.rpms[1], true, 16000);
+    const peak = wave.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    const mean = wave.reduce((m, x) => m + x, 0) / wave.length;
+    assert.ok(peak > 0.4 && peak <= 0.81, `${id} tepe ${peak}`);
+    assert.ok(Math.abs(mean) < 0.12, `${id} kayık ${mean}`);
+    assert.ok(Math.abs(wave[0] - wave[wave.length - 1]) < 0.35, `${id} ek yeri`);
+    return wave;
+  };
+  const waves = (["charger", "mustang", "sahin", "accord", "broadway"] as const).map(shape);
+  assert.equal(new Set(waves.map((w) => w.slice(0, 50).join())).size, waves.length);
+  for (const rpm of [500, 900, 2000, 7000]) {
+    const sum = blend([800, 1900, 3700], rpm).reduce((m, b) => m + b.gain ** 2, 0);
+    assert.ok(Math.abs(sum - 1) < 0.02, `${rpm} devirde ${sum}`);
+  }
+});
+
+test("bina yola taşmaz: köşesi çekilir, ortasından yol geçen ikiye ayrılır", () => {
+  const made = buildGround(
+    tile({
+      transportation: [{ type: 2, properties: { class: "tertiary" }, lines: [[[100, 2000], [4000, 2000]]] }],
+      building: [
+        { type: 3, properties: { render_height: 12 }, lines: [[[1000, 1960], [1080, 1960], [1080, 1998], [1000, 1998], [1000, 1960]]] },
+        { type: 3, properties: { render_height: 12 }, lines: [[[2000, 1940], [2080, 1940], [2080, 2060], [2000, 2060], [2000, 1940]]] },
+      ],
+    }),
+    job,
+    [0, 0],
+    SIZE,
+  );
+  const [road] = made.lines;
+  for (let i = 0; i < made.walls.length / 4; i++)
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const [x, y] = [made.walls[i * 4] + (made.walls[i * 4 + 2] - made.walls[i * 4]) * t, made.walls[i * 4 + 1] + (made.walls[i * 4 + 3] - made.walls[i * 4 + 1]) * t];
+      assert.ok(foot(made.segments, 0, x, y)[0] > road.half, `duvar yolda: ${x} ${y}`);
+    }
+  assert.ok(made.walls.length / 4 >= 12, "ikiye ayrılan binanın iki parçası da durur");
+});
+
+test("çizilmeyen engele çarpılmaz", async () => {
+  const { Terrain } = await import("../src/drive/terrain.ts");
+  const made = buildGround(tile({ transportation: [{ type: 2, properties: { class: "minor" }, lines: [[[100, 2000], [3000, 2000]]] }] }), job, [0, 0], SIZE);
+  assert.ok(made.parked.length > 0, "sokakta park etmiş araba var");
+  const terrain = new Terrain([0, 0]);
+  terrain.add("0/0", made);
+  const [x, y] = made.parked;
+  const touched = () => {
+    let n = 0;
+    terrain.hits(x + 0.3, y + 0.3, 0, 0.9, () => n++);
+    return n;
+  };
+  assert.ok(touched() > 0, "görünen arabaya çarpılır");
+  terrain.hidden = () => true;
+  assert.equal(touched(), 0, "gizlenene çarpılmaz");
 });

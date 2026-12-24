@@ -84,8 +84,8 @@ export function Mascot(props: { onDrive: () => void; onTour: () => void; onHint:
       <button type="button" role="menuitem" onClick={pick(props.onDrive)}>
         <Icon name="car" />
         <span>
-          {t("Araba sür")}
-          <small>{t("Baktığın yerin sokaklarında direksiyona geç")}</small>
+          {t("Direksiyona geç")}
+          <small>{t("Araba, otobüs, metro, vapur: hepsini sen sür")}</small>
         </span>
       </button>
       <button type="button" role="menuitem" onClick={pick(() => go({ view: "game" }))}>
