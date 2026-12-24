@@ -421,7 +421,7 @@ web/src/
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
   drive/           sürüş: zemin, fizik, motor sesi, trafik, rota, görevler
-web/tests/         100 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
+web/tests/         104 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
 yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca

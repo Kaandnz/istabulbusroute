@@ -918,7 +918,7 @@
 }
 .drive-ask li button {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 40px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -940,6 +940,12 @@
   display: block;
   color: var(--soft);
   font-weight: 400;
+}
+.drive-ask li em {
+  color: var(--soft);
+  font: 500 15px var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .drive-ask .none {
   padding: 12px 6px;

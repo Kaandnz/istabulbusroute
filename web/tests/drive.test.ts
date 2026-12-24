@@ -9,6 +9,7 @@ import { BoatMotion } from "../src/drive/boat.ts";
 import { blend, CREDITS, ENGINES, pitchOf } from "../src/drive/records.ts";
 import { CARS, carOf } from "../src/drive/garage.ts";
 import { Motion, type Pedals, type Surroundings } from "../src/drive/physics.ts";
+import { nearestFirst } from "../src/drive/nearest.ts";
 import { RailMotion } from "../src/drive/rail.ts";
 import { signal } from "../src/drive/signals.ts";
 import { levels, Shift } from "../src/drive/shift.ts";
@@ -299,6 +300,12 @@ test("yol köşesi yuvarlanır: uçlar yerinde kalır, eğri köşeden bir metre
     }
   }
   assert.ok(near < 0.95, `köşeden ${near}`);
+});
+
+test("aynı adlı yerlerden arabaya en yakını öne gelir, başka adların yeri değişmez", () => {
+  const list = [["Ortaköy", 41.19, 28.2], ["Ortaköy Camii", 41.047, 29.027], ["Ortaköy", 41.048, 29.026]].map(([name, lat, lon]) => ({ name: name as string, at: { lat: lat as number, lon: lon as number } }));
+  assert.deepEqual(nearestFirst(list, { lat: 41.0433, lon: 29.005 }), [list[2], list[1], list[0]]);
+  assert.deepEqual(nearestFirst(list, { lat: 41.2, lon: 28.2 }), list);
 });
 
 test("ışıklar: kesişen yollar aynı anda yeşil yanmaz, gece sarı yanıp söner", () => {

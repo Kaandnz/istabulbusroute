@@ -87,6 +87,8 @@ export interface FieldProps {
   mine?: boolean;
   /** Öteki uç; konum bilinmiyorsa zincir mağazanın buna yakın şubesi öne gelir. */
   near?: LatLon | null;
+  /** Aramanın ortası; verilirse kullanıcının konumundan önce gelir. */
+  from?: LatLon;
   /** Doğru olunca arama kendiliğinden açılır: konum alınamadı, nereden çıkıldığı yazılmalı. */
   nudge?: boolean;
 }
@@ -98,7 +100,8 @@ export const popular = (index: Index) => POPULAR.flatMap((name) => index.places.
 export function useSuggestions(props: FieldProps, text: string, phone: boolean): { options: Suggestion[]; busy: boolean } {
   const { index, names, mine = true, hero, onPicking } = props;
   const { home, work, recent } = useSettings();
-  const { at: here } = useMe();
+  const { at: mineAt } = useMe();
+  const here = props.from ?? mineAt;
   const { list: venues, busy } = useVenues(text, here ?? props.near ?? null);
   const options = useMemo(() => {
     const q = fold(text);

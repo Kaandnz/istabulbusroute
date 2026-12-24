@@ -59,6 +59,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   const [rate, setRate] = useState(1);
   /** "Nereye gidiyorsun?" açık mı ve bulunan yol. */
   const [asking, setAsking] = useState(false);
+  const [from, setFrom] = useState(at);
   const [sketch, setSketch] = useState<Sketch | null | undefined>(undefined);
   const [note, setNote] = useState("");
   const [touch] = useState(() => matchMedia("(pointer: coarse)").matches);
@@ -187,7 +188,10 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   /** Arabaya biner: motor çalışır, gidilecek yer belli değilse sorulur. */
   const board = () => {
     start();
-    if (!goal && index) setAsking(true);
+    if (!goal && index) {
+      setFrom(world.current?.where() ?? at);
+      setAsking(true);
+    }
   };
   const choose = (id: CarId, color: number) => {
     setCar({ car: id, paint: color });
@@ -250,6 +254,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   };
   const ask = () => {
     aim(null);
+    setFrom(world.current?.where() ?? at);
     setAsking(true);
   };
 
@@ -421,7 +426,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
           onFree={() => quit("free")}
         />
       )}
-      {driving && asking && index && names && <Ask index={index} names={names} goal={goal} sketch={sketch} onPick={aim} onGo={() => setAsking(false)} />}
+      {driving && asking && index && names && <Ask index={index} names={names} from={from} goal={goal} sketch={sketch} onPick={aim} onGo={() => setAsking(false)} />}
     </section>
   );
 }

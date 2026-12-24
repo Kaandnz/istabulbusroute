@@ -6,6 +6,8 @@ import { Icon } from "../components/ui";
 import { distance, type SearchNames } from "../format";
 import { t, useLang } from "../i18n";
 import { settings } from "../settings";
+import type { LatLon } from "../types";
+import { away, nearestFirst } from "./nearest";
 import type { Goal } from "./world";
 
 /** Yolun küçük resmi: `d` 100 birimlik kareye sığar. */
@@ -20,6 +22,8 @@ export interface Sketch {
 export function Ask(props: {
   index: Index;
   names: SearchNames;
+  /** Arabanın yeri: aynı adlı yerlerden yakındaki öne gelir. */
+  from: LatLon;
   goal: Goal | null;
   /** Rota: aranıyorsa `undefined`, yoldan gidilemiyorsa `null`. */
   sketch: Sketch | null | undefined;
@@ -30,14 +34,16 @@ export function Ask(props: {
   const { goal, sketch } = props;
   const [text, setText] = useState("");
   const box = useRef<HTMLInputElement>(null);
-  const { options, busy } = useSuggestions({ index: props.index, names: props.names, letter: "", label: "", placeholder: "", at: null, picking: false, onPicking: () => {}, onPick: () => {}, mine: false }, text, true);
-  const places = options.filter((o) => o.at).slice(0, text.trim().length > 1 ? 7 : 6);
+  const { options, busy } = useSuggestions({ index: props.index, names: props.names, letter: "", label: "", placeholder: "", at: null, picking: false, onPicking: () => {}, onPick: () => {}, mine: false, from: props.from }, text, true);
+  const typed = text.trim().length > 1;
+  const known = options.flatMap((o) => (o.at ? [{ ...o, at: o.at }] : []));
+  const places = (typed ? nearestFirst(known, props.from) : known).slice(0, typed ? 7 : 6);
   // Bilgisayarda hemen yazılabilsin; telefonda klavye ancak istenince açılır.
   useEffect(() => {
     if (matchMedia("(pointer: fine)").matches) box.current?.focus();
   }, [goal]);
   const pick = (o: (typeof places)[number] | undefined) => {
-    if (!o?.at) return;
+    if (!o) return;
     if (o.mark !== "house" && o.mark !== "work") settings.visit(o.at);
     box.current?.blur();
     props.onPick({ name: o.at.name, lat: o.at.lat, lon: o.at.lon, r: 35 });
@@ -97,8 +103,10 @@ export function Ask(props: {
               <Mark s={o} />
               <span>
                 {o.name}
-                {o.detail && <small>{o.detail}</small>}
+                {/* Uzaklık sağda yazar, mekânın ayrıntısında yinelenmez. */}
+                {o.detail && <small>{o.venue ? o.detail.replace(/^[\d.,]+ k?m, /, "") : o.detail}</small>}
               </span>
+              <em>{distance(Math.round(away(o.at, props.from) / 100) * 100)}</em>
             </button>
           </li>
         ))}

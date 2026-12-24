@@ -502,7 +502,7 @@ export class DriveWorld {
     const [x, y] = toWorld(lon, lat);
     return [x - this.base[0], y - this.base[1]];
   }
-  private where(): { lat: number; lon: number } {
+  where(): { lat: number; lon: number } {
     const [lon, lat] = toLngLat(this.motion.x + this.base[0], this.motion.y + this.base[1]);
     return { lat, lon };
   }
