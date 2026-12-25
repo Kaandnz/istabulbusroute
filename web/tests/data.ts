@@ -20,7 +20,10 @@ async function open() {
   };
   const index = JSON.parse(new TextDecoder().decode(await read("index"))) as RawIndex;
   const city = new City(index, parseNetwork(await read("network")), await read("routes"));
-  return { index, city, planner: new Planner(city), venues: new Venues(await read("pois"), index.places) };
+  const yer = join(import.meta.dirname, "../public/yer");
+  const extra = readFileSync(join(yer, JSON.parse(readFileSync(join(import.meta.dirname, "../src/engine/businesses.json"), "utf8")).file));
+  const businesses = new Venues(await unpack(extra.buffer.slice(extra.byteOffset, extra.byteOffset + extra.byteLength) as ArrayBuffer), index.places);
+  return { index, city, planner: new Planner(city), venues: new Venues(await read("pois"), index.places), businesses };
 }
 export const data = ready ? await open() : (null as unknown as Awaited<ReturnType<typeof open>>);
 

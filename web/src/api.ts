@@ -124,7 +124,7 @@ export async function loadPlan(...args: PlanArgs): Promise<Plan> {
   return walks ? applyStreets(plan, walks) : plan;
 }
 
-export const searchVenues = (text: string, near: LatLon | null, signal?: AbortSignal): Promise<Place[]> =>
-  ask("search", [text.slice(0, 80), near && { lat: near.lat, lon: near.lon }, 10], signal);
+export const searchVenues = (text: string, near: LatLon | null, all: boolean, signal?: AbortSignal): Promise<{ list: Place[]; whole: boolean }> =>
+  ask("search", [text.slice(0, 80), near && { lat: near.lat, lon: near.lon }, 10, all], signal);
 
 export const getVenue = async (id: string, signal?: AbortSignal): Promise<Place> => found(await ask("venue", [id], signal));

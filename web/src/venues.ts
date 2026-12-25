@@ -5,7 +5,8 @@ import { distance } from "./format";
 import { same } from "./me";
 import type { LatLon, Place } from "./types";
 
-export const MIN_LETTERS = 3;
+/** İki harfte yalnız adın tamamı aranır: "HM", "P&G". */
+export const MIN_LETTERS = 2;
 export const isVenue = (id: string) => id.startsWith("mekan:");
 
 /** Bu oturumda görülenler; seçilen noktanın adı buradan bulunur. */
@@ -33,12 +34,19 @@ export function useVenues(text: string, near: LatLon | null): { list: Place[]; b
       return;
     }
     const abort = new AbortController();
-    const timer = setTimeout(() => {
-      searchVenues(query, near, abort.signal).then(
-        (list) => setState({ query, list: list.map(keep) }),
+    const timer = setTimeout(async () => {
+      try {
+        const quick = await searchVenues(query, near, false, abort.signal);
+        const list = quick.list.map(keep);
+        if (quick.whole) return setState({ query, list });
+        // İşletme dosyası daha iniyor: eldekiler hemen görünür, "yok" demek için onu bekleriz.
+        if (list.length) setState({ query, list });
+        const full = await searchVenues(query, near, true, abort.signal);
+        setState({ query, list: full.list.map(keep) });
+      } catch {
         // İnternet yoksa mahalle ve durak araması yine çalışır.
-        () => !abort.signal.aborted && setState({ query, list: [] }),
-      );
+        if (!abort.signal.aborted) setState({ query, list: [] });
+      }
     }, 160);
     return () => {
       clearTimeout(timer);

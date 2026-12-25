@@ -9,7 +9,11 @@ export async function unpack(packed: ArrayBuffer): Promise<ArrayBuffer> {
 
 /** `base`: `…/veri/<sürüm>/` */
 export async function readFile(base: string, name: "index" | "network" | "routes" | "pois" | "tables"): Promise<ArrayBuffer> {
-  const response = await fetch(`${base}${name}.dat`);
-  if (!response.ok) throw new Error(`${name} alınamadı (${response.status})`);
+  return readAt(`${base}${name}.dat`);
+}
+
+export async function readAt(url: string): Promise<ArrayBuffer> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url.split("/").pop()} alınamadı (${response.status})`);
   return unpack(await response.arrayBuffer());
 }

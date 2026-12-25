@@ -190,7 +190,7 @@ function MeetRow({ meeting: { place, times }, rank, from }: { meeting: Meeting; 
   const [cafes, setCafes] = useState<Place[]>([]);
   useEffect(() => {
     const abort = new AbortController();
-    searchVenues("kafe", { lat: place.lat, lon: place.lon }, abort.signal).then((list) => setCafes(list.slice(0, 3)), () => {});
+    searchVenues("kafe", { lat: place.lat, lon: place.lon }, false, abort.signal).then(({ list }) => setCafes(list.slice(0, 3)), () => {});
     return () => abort.abort();
   }, [place.id]);
   return (

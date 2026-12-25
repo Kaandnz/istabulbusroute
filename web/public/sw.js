@@ -83,6 +83,6 @@ self.addEventListener("fetch", (e) => {
   const path = url.href.slice(ROOT.length);
   if (path.startsWith("veri/meta.json")) e.respondWith(fresh(DATA, request));
   else if (path.startsWith("veri/")) e.respondWith(saved(DATA, request));
-  else if (path.startsWith("assets/")) e.respondWith(saved(SHELL, request));
+  else if (path.startsWith("assets/") || path.startsWith("yer/")) e.respondWith(saved(SHELL, request));
   else if (!path.endsWith(".mp4")) e.respondWith(fresh(SHELL, request));
 });

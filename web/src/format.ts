@@ -147,7 +147,7 @@ export function searchAreas(places: Place[], names: SearchNames, text: string, l
 export const placeTitle = (p: Place) =>
   p.kind === "ilçe" || p.id.startsWith("mekan:") ? p.name : p.kind === LANDMARK_KIND ? t(p.name) : `${p.name}, ${p.district}`;
 export const placeKind = (p: Place) =>
-  p.kind === "ilçe" ? t("ilçe") : p.id.startsWith("mekan:") ? `${t(p.kind)}, ${p.district}` : `${p.district}, ${t(p.kind)}`;
+  p.kind === "ilçe" ? t("ilçe") : p.id.startsWith("mekan:") ? [p.kind && t(p.kind), p.district].filter(Boolean).join(", ") : `${p.district}, ${t(p.kind)}`;
 
 type Kind = StopInfo["kind"];
 const KIND_NAMES: Record<Kind, string> = { bus: "durak", rail: "istasyon", ferry: "iskele", minibus: "minibüs durağı" };
@@ -195,7 +195,15 @@ export function searchPlaces(index: { stops: StopInfo[]; places: Place[] }, name
   // mekânlar, en sonda otobüs durakları. Çok hatlı bir durağın tam adı yazıldıysa o da üstte kalır.
   const minor = (x: Place | StopGroup) =>
     "lineCount" in x && (x.kind === "bus" || x.kind === "minibus") && !(fold(x.name) === q && x.lineCount >= 10);
-  add(own.filter((x) => !minor(x)), 0.9);
+  const major = own.filter((x) => !minor(x));
+  // "flo" yazan FLO'yu arıyordur, Florya'yı değil; ama "beşik" yazılırken Beşiktaş yerinden oynamaz.
+  const exact = (x: { name: string }) => fold(x.name) === q;
+  const first = (x: Place | StopGroup) => exact(x) || x.kind === "ilçe" || x.kind === LANDMARK_KIND;
+  if (venues.some(exact)) {
+    add(major.filter(first), 0.9);
+    add(venues.filter(exact), 0.4);
+  }
+  add(major, 0.9);
   kept.length = Math.min(kept.length, limit);
   add(venues, 0.4);
   add(own.filter(minor).slice(0, 3), 0.9);

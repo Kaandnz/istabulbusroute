@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { plain } from "../src/engine/text.ts";
+import { searchBoth } from "../src/engine/venues.ts";
 import type { LatLon } from "../src/types.ts";
 import { data, KADIKOY, skip } from "./data.ts";
 
@@ -20,6 +21,21 @@ describe("mekân araması", { skip }, () => {
     for (const [text, name] of [["istinye park", "İstinyePark"], ["mc donalds", "McDonald's"], ["lcwaikiki", "LC Waikiki"], ["bogazici universitesi", "Boğaziçi Üniversitesi"]])
       assert.equal(plain(first(text).name), plain(name));
   });
+
+  it("harf yanlışını hoş görür", () => {
+    for (const [text, name] of [["migors", "Migros"], ["starbaks", "Starbucks"], ["dekatlon", "Decathlon"], ["mcdonlds", "McDonald's"], ["burger kng", "Burger King"]])
+      assert.equal(first(text, KADIKOY).name, name, text);
+  });
+
+  it("benzemeyen adı uydurmaz", () => {
+    for (const text of ["qwrtzx", "unilever", "ab"]) assert.deepEqual(data.venues.search(text, KADIKOY, 5), [], text);
+  });
+
+  it("kısa marka adı, onunla başlayan uzun addan önce gelir", () => {
+    for (const [text, name] of [["flo", "FLO"], ["hm", "H&M"], ["h&m", "H&M"], ["karaca", "Karaca"]]) assert.equal(first(text, KADIKOY).name, name, text);
+  });
+
+  it("haritadaki addan uzun yazılan markayı da bulur", () => assert.equal(first("mavi jeans", KADIKOY).name, "Mavi"));
 
   it("eski adıyla da bulur", () => assert.equal(first("vodafone park").name, "Tüpraş Stadyumu"));
 
@@ -46,6 +62,26 @@ describe("mekân araması", { skip }, () => {
     // Haritada biraz taşınsa da bulunur, uzaktaki adaşı açılmaz.
     assert.equal(data.venues.get(found.id.replace(/@.*/, `@${(found.lat + 0.002).toFixed(4)},${found.lon.toFixed(4)}`))?.name, found.name);
     for (const id of ["mekan:yok@41.0000,29.0000", "mekan:cevahir", "mekan:", found.id.replace(/@.*/, "@40.0000,28.0000")]) assert.equal(data.venues.get(id), null);
+  });
+});
+
+describe("işletme araması", { skip }, () => {
+  const both = (text: string) => searchBoth(data.venues, data.businesses, text, KADIKOY, 10);
+
+  it("OpenStreetMap'te olmayan şirketi bulur", () => {
+    for (const text of ["düzey genel müdürlük", "DÜZEY GENEL MÜDÜRLÜĞÜ", "düzey pazarlama"]) assert.equal(both(text)[0]?.name, "Düzey Genel Müdürlük", text);
+    assert.ok(both("düzey").slice(0, 5).some((p) => p.name === "Düzey Genel Müdürlük"));
+    for (const text of ["hepsiburada", "unilever", "logo yazılım", "sabancı holding"]) assert.ok(both(text).some((p) => plain(p.name).startsWith(plain(text))), text);
+  });
+
+  it("bilinen yerlerin sırasını bozmaz", () => {
+    assert.equal(both("cevahir")[0].kind, "AVM");
+    for (const text of ["migros", "starbaks", "koç üni", "eczane", "flo"]) assert.equal(both(text)[0].name, data.venues.search(text, KADIKOY, 1)[0].name, text);
+  });
+
+  it("bağlantısından aynı işletme açılır", () => {
+    const found = both("düzey genel müdürlük")[0];
+    assert.deepEqual(data.businesses.get(found.id), found);
   });
 });
 

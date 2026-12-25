@@ -6,7 +6,7 @@
 
 **Nereden, saat kaçta, ne geçiyor? İstanbul'un bütün toplu taşıması yaşayan bir 3D haritada.**
 
-Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 74 bin mekân, 62 gezilecek yer ve bir kedi.
+Otobüs, metrobüs, metro, tramvay, Marmaray, vapur, minibüs ve dolmuş; 270 bin mekân, 62 gezilecek yer ve bir kedi.
 
 ### [▶ Hemen aç: istanbul3dmap.web.app](https://istanbul3dmap.web.app)
 
@@ -127,7 +127,7 @@ Alttaki çubuk gerçek otobüs tabelası gibidir; bir parçasına dokununca oray
 
 ### Mekân arama
 
-74 bin mekân kendi telefonunda aranır; Google ya da başka bir servis kullanılmaz. Liste ilk aramada bir kez iner (1 MB), sonrası internetsiz de çalışır.
+270 bin mekân kendi telefonunda aranır; Google ya da başka bir servis kullanılmaz. Liste ilk aramada bir kez iner (1 MB), sonrası internetsiz de çalışır.
 
 | Yazdığın | Bulduğu |
 |---|---|
@@ -363,6 +363,7 @@ flowchart LR
 | M11 | `pipeline/manual_lines.json` | Elle girildi, sıklık Vikipedi'den |
 | Ücretler | [TUHİM tarifesi](https://tuhim.ibb.gov.tr/media/27490/2027ucretler.pdf), `pipeline/fares.json` | 20 Temmuz 2026'dan geçerli; zam gelince dosya elle yenilenir |
 | Mahalle, semt ve mekânlar | OpenStreetMap | Haftada bir |
+| Öteki mağaza ve şirketler | Overture Maps, `pipeline/businesses.py` | 16 Aralık 2026 sürümü; elle yenilenir |
 | Saatlik trafik | İBB trafik yoğunluğu | Ocak 2025'ten birer gün |
 | Doluluk | İBB saatlik biniş | Eylül 2024'ten birer gün |
 | Asansör arızası | Metro İstanbul servisi | 10 dakikada bir |
@@ -409,6 +410,7 @@ pipeline/          veriyi indirir ve kurar
   traffic.py       saatlik trafik düzeltmesi
   places.py        ilçe, mahalle, semt
   pois.py          mekânlar
+  businesses.py    OpenStreetMap'te olmayan mağaza ve şirketler (Overture)
   streets.py       sürüşte gerçek yollar: şerit, geçit, ışık; levels.py köprü ve tüneller
   buildings.py     sürüşte binaların türü ve katı; hills.py yokuşlar
   build.py         hepsini birleştirir, denetler, yayına alır
@@ -446,6 +448,7 @@ docs/media/        bu sayfadaki görüntüler
 | Tarife, hat, durak, trafik, biniş | [İBB Açık Veri Portalı](https://data.ibb.gov.tr) |
 | Metro saatleri, duyurular, asansörler | Metro İstanbul |
 | Yollar, semtler, mekânlar, binalar | © [OpenStreetMap](https://www.openstreetmap.org/copyright) katkıcıları, ODbL |
+| Öteki mağaza ve şirketler | [Overture Maps Foundation](https://overturemaps.org) (Meta, Foursquare, Microsoft, AllThePlaces), CDLA Permissive 2.0 ve Apache 2.0 |
 | Yokuşlar | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) (Mapzen, AWS): SRTM ve GMTED2010 (USGS), ETOPO1 (NOAA), EU-DEM (Copernicus) |
 | Altlık harita | [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://www.openmaptiles.org) |
 | Hava | [Open-Meteo](https://open-meteo.com), CC BY 4.0 |
@@ -464,7 +467,7 @@ Bu proje İBB, İETT veya Metro İstanbul'un resmî uygulaması değildir.
 - Watch the trip play out in 3D, with a cat riding on the roof, and share it as a 10-second video.
 - On the way: big next-step instructions, an alert one stop before yours, a new route if you miss the bus.
 - Meet friends in the middle, take the scenic route, stop at a pharmacy on the way, or build your own day tour.
-- Search 74,000 places with no paid API and no key.
+- Search 270,000 places with no paid API and no key.
 - No server at all: routing and search run in your browser, and keep working offline.
 - Drive a muscle car, an old sedan or an electric one through the real streets, or take a shift as a bus, metro, tram or ferry driver.
 - See how far you can get in an hour, explore 62 sights with 3D models, and install it on your phone.

@@ -7,12 +7,13 @@ import type { Group, LatLon, Service } from "../types.ts";
 import { City, type RawIndex } from "./city.ts";
 import { lineDetail, stopDetail } from "./detail.ts";
 import { type ErrandKind, type ErrandWalk, findErrand } from "./errand.ts";
-import { readFile } from "./files.ts";
+import businesses from "./businesses.json";
+import { readAt, readFile } from "./files.ts";
 import { nearby } from "./nearby.ts";
 import { parseNetwork } from "./network.ts";
 import { Planner, type Prefer } from "./planner.ts";
 import { Streets } from "./streets.ts";
-import { Venues } from "./venues.ts";
+import { searchBoth, Venues } from "./venues.ts";
 import { buffersOf, drawNetwork } from "../map/drawing.ts";
 
 /** Ana sayfanın verdiği parçalar gelene kadar beklenir. */
@@ -43,6 +44,12 @@ const venues = once(async () => {
   const [file, raw] = await Promise.all([readFile(await base.promise, "pois"), index.promise]);
   return new Venues(file, raw.places);
 });
+/** Öteki işletmeler ayrı ve büyük dosyada; hazır olana kadar arama onlarsız cevap verir. */
+let ready: Venues | null = null;
+const more = once(async () => {
+  const [file, raw] = await Promise.all([readAt(new URL(`../../yer/${businesses.file}`, await base.promise).href), index.promise]);
+  return (ready = new Venues(file, raw.places));
+});
 
 /** Sokaklar haritanın karolarından okunur; tarayıcı aynı karoyu çoğu zaman zaten indirmiştir. */
 const streets = once(async () => {
@@ -57,7 +64,11 @@ const streets = once(async () => {
 const answers = {
   streets: async (...args: Parameters<Streets["plan"]>) => (await streets()).plan(...args),
   /** Soru gelmeden hazırlan. */
-  warm: async (what: "routes" | "venues") => void (await (what === "routes" ? planner() : venues())),
+  warm: async (what: "routes" | "venues") => {
+    if (what === "routes") return void (await planner());
+    await venues();
+    await more();
+  },
   /** Haritada çizilecek ağ; bir kez sorulur. */
   drawing: async () => drawNetwork(parseNetwork(await network.promise), await index.promise),
   plan: async (from: LatLon, to: LatLon, service: Service, groups: Group[], prefer: Prefer, stepfree: boolean) =>
@@ -77,8 +88,14 @@ const answers = {
   around: async (at: LatLon, service: Service) => (await planner()).planner.around(at, service),
   line: async (id: string) => lineDetail((await planner()).city, id),
   stop: async (id: number, service: Service) => stopDetail((await planner()).city, id, service),
-  search: async (text: string, near: LatLon | null, limit: number) => (await venues()).search(text, near, limit),
-  venue: async (id: string) => (await venues()).get(id),
+  /** `all`: işletmeler inene kadar beklenir. `whole` yanlışsa inince bir daha sorulmalı. */
+  search: async (text: string, near: LatLon | null, limit: number, all: boolean) => {
+    const main = await venues();
+    const loading = more().catch(() => null);
+    if (all) await loading;
+    return { list: searchBoth(main, ready, text, near, limit), whole: all || !!ready };
+  },
+  venue: async (id: string) => (await venues()).get(id) ?? (await more().catch(() => null))?.get(id) ?? null,
 };
 export type Answers = typeof answers;
 
