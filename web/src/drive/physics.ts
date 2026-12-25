@@ -248,6 +248,7 @@ export class Motion implements Craft {
   }
 
   step(dt: number, pedals: Pedals, world: Surroundings) {
+    if (!(dt > 0)) return;
     const { spec } = this;
     let [c, s] = [Math.cos(this.heading), Math.sin(this.heading)];
     let ahead = this.vx * c + this.vy * s;

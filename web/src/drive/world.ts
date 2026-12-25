@@ -72,6 +72,7 @@ import { type Craft, Motion, type Pedals, type Surroundings } from "./physics";
 import { RailMotion } from "./rail";
 import type { CarRoute } from "./road";
 import { cableway, type Halt, Halts, laneOf, Pin, Ribbon, Tunnel, Wake } from "./scenery";
+import { Beat } from "./beat";
 import { Hills, hilly, onHills, SIDE } from "./hills";
 import { Fronts } from "./fronts";
 import { GROUND, styleAt } from "./quarters";
@@ -1329,19 +1330,13 @@ export class DriveWorld {
     }
   }
 
-  /** Ekranın kare süresi (sn) ve gerçek zamana borç; sarsıntısız akış için süre yumuşatılır, borç sonraki karelere yayılır. */
-  private beat = 1 / 60;
-  private debt = 0;
+  private readonly beat = new Beat();
   private loop = (stamp: number) => {
     this.raf = requestAnimationFrame(this.loop);
     // Saat, kodun çalıştığı an değil karenin ekrana gideceği andır; yoksa her şey birkaç santim ileri geri titrer.
     const gap = Math.max(0, stamp - this.last);
     this.last = stamp;
-    const real = Math.min(0.06, gap / 1000);
-    this.beat += (real - this.beat) * (Math.abs(real - this.beat) > this.beat * 0.6 ? 0.5 : 0.08);
-    this.debt = Math.max(-0.03, Math.min(0.03, this.debt + real - this.beat));
-    const dt = Math.max(0, Math.min(0.06, this.beat + this.debt * 0.1));
-    this.debt -= dt - this.beat;
+    const dt = this.beat.next(gap);
     this.time += dt;
     this.before();
     this.stream();

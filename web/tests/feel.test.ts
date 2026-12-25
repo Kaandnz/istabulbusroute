@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Beat } from "../src/drive/beat.ts";
 import { CARS, carOf } from "../src/drive/garage.ts";
 import { Motion, type Pedals, type Surroundings } from "../src/drive/physics.ts";
 
@@ -221,5 +222,30 @@ test("viteste tek geçiş: gazı kısa bırakmak vitesi oynatmaz, kalkışta dev
     assert.equal(changes, 0, `${spec.id} virajda vites değiştirdi`);
     run(car, 0.8, press({ gas: 1 }), open, count);
     assert.ok(changes <= 1, `${spec.id} art arda ${changes} vites`);
+  }
+});
+
+test("kare saati takılmada ve üst üste binen karede sıfır süre vermez, gerçek zamandan kopmaz", () => {
+  for (const hz of [60, 120, 240, 500]) {
+    const beat = new Beat();
+    let [given, real, least] = [0, 0, 1];
+    for (let i = 0; i < 20000; i++) {
+      const gap = i < 30 ? 30 : i % 97 === 0 ? 6000 / hz : i % 101 < 6 ? 0 : 1000 / hz;
+      const dt = beat.next(gap);
+      [given, real, least] = [given + dt, real + Math.min(0.06, gap / 1000), Math.min(least, dt)];
+    }
+    assert.ok(least > 0, `${hz} Hz: sıfır süreli kare`);
+    assert.ok(Math.abs(given / real - 1) < 0.08, `${hz} Hz: saat ${(given / real).toFixed(3)} kat`);
+  }
+});
+
+test("süresi sıfır olan adım arabayı bozmaz", () => {
+  for (const { id } of CARS) {
+    const car = new Motion(carOf(id));
+    run(car, 1, press({ gas: 1 }));
+    car.step(0, press({ gas: 1 }), open);
+    run(car, 1, press({ gas: 1 }));
+    for (const v of [car.x, car.rpm, car.nod, car.lean, car.heave, car.push]) assert.ok(Number.isFinite(v), id);
+    assert.ok(car.speed > 3, `${id} yürümüyor`);
   }
 });

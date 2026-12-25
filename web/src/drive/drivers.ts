@@ -387,6 +387,7 @@ export class Fleet {
   }
 
   step(dt: number, terrain: Terrain, player: (Body & { heading?: number }) | null) {
+    if (!(dt > 0)) return;
     if (dt <= 0) return;
     const { drivers } = this;
     for (const d of drivers) this.think(dt, d, terrain, player);

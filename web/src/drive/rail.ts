@@ -70,6 +70,7 @@ export class RailMotion implements Craft {
   }
 
   step(dt: number, pedals: Pedals) {
+    if (!(dt > 0)) return;
     const { spec } = this;
     const v = this.ahead;
     let force = 0;
