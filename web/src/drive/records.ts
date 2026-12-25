@@ -1,6 +1,6 @@
 /**
  * Gerçek araç kayıtlarından kesilen sesler (`ses/*.m4a`). Motorlar birkaç devirde perdesi sabitlenmiş, başı
- * sonuna uyan döngülerdir; çalarken devre göre aralarında geçilir. Web Audio gerektirmez, sınanabilir.
+ * sonuna uyan döngülerdir (yalnız klasik sporun motoru yapay zekâyla üretildi); çalarken devre göre aralarında geçilir. Web Audio gerektirmez, sınanabilir.
  */
 import type { CarId } from "./garage.ts";
 
@@ -10,7 +10,7 @@ export type Loop = [f: number, at: number, long: number, tune: number];
 
 const LOOPS = {
   charger: [[78, 0.1, 4.41231, 1], [139.97, 4.71231, 3.07216, 0.84], [199.95, 7.98447, 3.22409, 0.84], [225.97, 11.40856, 3.14984, 0.84], [264.68, 14.75841, 3.09678, 0.84]],
-  mustang: [[84.1, 0.1, 3.04353, 1], [166.63, 3.34353, 3.02281, 1], [238.04, 6.56634, 2.99397, 1], [269.01, 9.76031, 3.03362, 1], [315.09, 12.99394, 2.99837, 1]],
+  mustang: [[66, 0.2, 2.54422, 1], [117, 2.94422, 4.30856, 1], [190, 7.45278, 1.51516, 1], [231, 9.16794, 2.31922, 1], [260, 11.68716, 2.36797, 1]],
   sahin: [[46.46, 0.1, 2.58619, 1], [60.61, 2.88619, 3.16834, 1], [79.3, 6.25453, 3.03091, 1], [109.24, 9.48544, 3.15256, 1], [137.45, 12.838, 3.22881, 1]],
   accord: [[63.77, 0.1, 2.88641, 1], [74.96, 3.18641, 2.93456, 1], [94.83, 6.32097, 2.99403, 1], [114.88, 9.515, 3.09716, 1], [129.33, 12.81216, 3.02775, 1]],
   broadway: [[39.97, 0.1, 3.09578, 1], [62.7, 3.39578, 3.00256, 1], [92.99, 6.59834, 3.05041, 1], [112.42, 9.84875, 2.98694, 1], [153.47, 13.03569, 3.10019, 1]],
@@ -41,7 +41,8 @@ const voice = (file: EngineFile, own: Partial<EngineVoice> = {}): EngineVoice =>
 /** Elektrikliler ve raylılar burada yoktur; onların motoru yoktur ya da yürüyüş sesinin içindedir. */
 export const ENGINES: Partial<Record<VoiceId, EngineVoice>> = {
   charger: voice("charger", { loud: 1.12, low: 6, dull: 2100, pops: 0.4, crank: 0.8 }),
-  mustang: voice("mustang", { loud: 1.06, low: 3, dull: 2600, pops: 0.6, crank: 0.86 }),
+  // Bu motor kayıt değil: ElevenLabs'le üretildi, perdesi ve döngüsü sonradan sabitlendi.
+  mustang: voice("mustang", { loud: 1.12, low: 6, dull: 2100, pops: 0.6, crank: 0.86 }),
   sahin: voice("sahin", { low: 2, dull: 2900, pops: 1.2, crank: 0.95 }),
   accord: voice("accord", { loud: 0.92, dull: 2200, crank: 1.06 }),
   broadway: voice("broadway", { loud: 0.86, dull: 2600 }),
@@ -68,7 +69,6 @@ export const SHOTS = {
 /** Kayıtların sahipleri; hepsi kısaltıldı ve döngüye çevrildi. */
 export const CREDITS: { name: string; by: string; licence: string; page: string }[] = [
   { name: "Dodge Super Bee", by: "DREAMGOATINC", licence: "CC BY 3.0", page: "https://commons.wikimedia.org/wiki/File:Dodge_Super_Bee_-_engine_and_exhaust_sound_(YouTube_a-ZakNJM4SQ).opus" },
-  { name: "Pontiac GTO", by: "Luciano's Classics", licence: "CC BY 3.0", page: "https://commons.wikimedia.org/wiki/File:Pontiac_GTO_-_engine_and_exhaust_sound_(YouTube_Ub3c7nxJC5w).opus" },
   { name: "Lada 2101", by: "Adrian _ (Adrijen)", licence: "CC BY 3.0", page: "https://commons.wikimedia.org/wiki/File:Lada_2101_-_engine_and_exhaust_sound_(YouTube_yh69aBgYD30).opus" },
   { name: "Honda Accord", by: "djindoe", licence: "CC BY 3.0", page: "https://commons.wikimedia.org/wiki/File:Honda_Accord_-_engine_and_exhaust_sound_(YouTube_rO67a1hqacY).opus" },
   { name: "Renault Twingo", by: "Sound Effects HD Indie Studios", licence: "CC BY 3.0", page: "https://commons.wikimedia.org/wiki/File:Renault_Twingo_(2002)_-_engine_and_exhaust_sound_(YouTube_1iwuiuqE2QY).opus" },

@@ -71,6 +71,8 @@ type Zoomed = [zoom: number, value: number][];
 const CITY = new LngLatBounds([28.74, 40.94], [29.24, 41.14]);
 /** Canlı şehir açıkken genel bakış hafif eğik: kuleler ve köprüler ayağa kalkar. */
 const CITY_PITCH = 44;
+/** Tepeden bakışta ağın yoğun olduğu yer: Yenikapı, Mecidiyeköy, Kadıköy ve Üsküdar kadrajdadır. */
+const ALL_LINES = new LngLatBounds([28.905, 40.975], [29.105, 41.095]);
 const SIGHTSEEING = new LngLatBounds([28.925, 40.985], [29.085, 41.09]);
 /** Eğik bakışta uzak kıyı küçülür; kıyıları kırpıp merkeze biraz yaklaşılır. */
 const CITY_TILTED = new LngLatBounds([28.82, 40.965], [29.2, 41.1]);
@@ -334,7 +336,6 @@ export class MapController {
       fold();
       this.map.off("styledata", fold);
     });
-    this.map.touchZoomRotate.disableRotation();
     // Yatık bakışta ufka doğru karo sayısı katlanır; uzaktakiler zaten pusun içinde.
     this.map.setSourceTileLodParams(9.3, layout() === "wide" ? 2 : 1.4);
     // MapLibre 6 `transform` alanını kaldırdı, deck.gl 9.4 ise yüksekliği hâlâ oradan okuyor.
@@ -384,6 +385,12 @@ export class MapController {
       this.hideTip();
     });
     this.map.on("movestart", () => this.hideTip());
+    // İki parmakla döndüren de haritayı eline almıştır; kadraj kendiliğinden geri dönmez.
+    this.map.on("rotatestart", (e) => {
+      if (!e.originalEvent) return;
+      this.stopTour();
+      this.touched = true;
+    });
     for (const grab of ["dragstart", "wheel"] as const)
       this.map.on(grab, () => {
         this.stopTour();
@@ -463,6 +470,7 @@ export class MapController {
     if (!shot?.resting) wanted.done();
     if (!shot && this.ready) this.fitScene(0, true);
     // Panel alttan gelince Kız Kulesi onun üstünde kalsın.
+    else if (shot && this.vacant && this.aerial) this.fitScene(1800, true);
     else if (shot && this.portrait && this.vacant) this.overlook(800);
   }
 
@@ -524,6 +532,15 @@ export class MapController {
     return tilted;
   }
 
+  /** Bütün hatlar tepeden, kuzey yukarıda. Kapanınca olağan manzaraya döner. */
+  private aerial = false;
+  overview(on: boolean) {
+    if (this.aerial === on) return;
+    this.aerial = on;
+    if (on) this.tilted = false;
+    if (this.ready && this.vacant && !this.wanted && !this.shot) this.fitScene(1600, true);
+  }
+
   canvas(): HTMLCanvasElement {
     return this.map.getCanvas();
   }
@@ -535,6 +552,7 @@ export class MapController {
   }
 
   recenter() {
+    this.aerial = false;
     this.fitScene(900, true);
   }
 
@@ -1866,6 +1884,10 @@ export class MapController {
     const { scene } = this;
     if (this.shot || this.wanted || this.guided) return;
     this.touched = false;
+    if (this.vacant && this.aerial) {
+      this.fit(ALL_LINES, duration, 15.5, 0);
+      return;
+    }
     if (this.vacant && this.portrait && this.stage && this.canTilt) {
       this.overlook(duration && 2000);
       return;

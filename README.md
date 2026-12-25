@@ -180,10 +180,11 @@ Yakınlaşınca harita 3D şehre dönüşür: çatılı, pencereli binalar, ağa
 Kediye dokun, *Direksiyona geç* de, arabanı seçip bin. Uygulama sorar: **Nereye gidiyorsun?** Yeri söyle; yol çizilir, varacağın yere işaret iner, sen sürersin.
 
 - **Dokuz araç:** eski Amerikan, klasik spor, eski sedan, seksenler, aile arabası, elektrikli, taksi, minibüs, otobüs. Her birinin vitesi, torku ve yol tutuşu ayrı: arkadan itişliler gazla kayar, elektrikli anında fırlar.
-- **Gerçek motor sesleri:** Wikimedia Commons'taki açık lisanslı kayıtlardan kesildi; marş, korna, otobüs kapısı ve vapur düdüğü de gerçektir. Sahipleri araba seçme ekranında ve [`records.ts`](web/src/drive/records.ts) içinde yazar.
+- **Gerçek motor sesleri:** Wikimedia Commons'taki açık lisanslı kayıtlardan kesildi (yalnız klasik sporun motoru ElevenLabs ile üretildi); marş, korna, otobüs kapısı ve vapur düdüğü de gerçektir. Sahipleri araba seçme ekranında ve [`records.ts`](web/src/drive/records.ts) içinde yazar.
 - **Yaşayan yollar:** trafik ışıkları (trafik de uyar), levhalar, yaya geçitleri, rögarlar, yamalar, dubalar, banklar. Çarpılan levha devrilir, kaldırımdaki kedi kaçar.
 - **Yoldan rota:** tek yönleri bilir, dönüşü tabelada gösterir, saparsan yenisini bulur.
-- **Gerçek sokaklar:** yollar, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir. Trafik, park etmiş arabalar, gece farlar vardır.
+- **Semtin kendi mimarisi:** Galata'da cumbalı taş evler, Kadıköy'de balkonlu bitişik düzen, Çekmeköy'de siteler ve villalar, Levent'te cam kuleler, Adalar'da ahşap evler. Mahalle camileri kubbesiyle, dükkânlar türüne göre kurulur (eczane, fırın, market...). Binanın yeri, türü ve dükkânın adı OpenStreetMap'ten gelir; kat sayısı ve renk çoğu yerde tahmindir. Hazırlayan: [`buildings.py`](pipeline/buildings.py).
+- **Gerçek sokaklar:** yollar, binalar, adlar ve dükkân tabelaları OpenStreetMap'ten gelir. Köprüler, alt geçitler ve yokuşlar da vardır. Trafikteki arabalar şerit değiştirir, yol verir, sinyal yakar.
 - **Klavye, oyun kolu ya da telefonda direksiyon ve pedallar.** Kaydırınca etrafa, düğmeyle arkana bakarsın.
 
 Şehir düzdür: tepeler yok, şehir içi üst geçitler yerden gider, uzun tüneller çizilmez.
@@ -408,6 +409,8 @@ pipeline/          veriyi indirir ve kurar
   traffic.py       saatlik trafik düzeltmesi
   places.py        ilçe, mahalle, semt
   pois.py          mekânlar
+  streets.py       sürüşte gerçek yollar: şerit, geçit, ışık; levels.py köprü ve tüneller
+  buildings.py     sürüşte binaların türü ve katı; hills.py yokuşlar
   build.py         hepsini birleştirir, denetler, yayına alır
   export.py        tarayıcının okuyacağı dosyalar
 server/app.py      uygulamayı bu bilgisayarda açar, veriyi günceller
@@ -421,7 +424,7 @@ web/src/
   alive/           3D şehir: binalar, yapılar, araçlar, kedi, hava, güneş
   alive/city/      harita karosundan bina üreten iş parçacıkları ve gölgelendiriciler
   drive/           sürüş: zemin, fizik, motor sesi, trafik, rota, görevler
-web/tests/         104 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş
+web/tests/         144 test: motor, arama, yürüyüş, takip, buluşma, gezi, sürüş, trafik
 tests/             25 test: veri hattı
 deploy/            yayın klasörünü kurar
 yayin-verisi/      tarayıcının okuduğu son veri; GitHub İBB'ye ulaşamayınca
@@ -443,6 +446,7 @@ docs/media/        bu sayfadaki görüntüler
 | Tarife, hat, durak, trafik, biniş | [İBB Açık Veri Portalı](https://data.ibb.gov.tr) |
 | Metro saatleri, duyurular, asansörler | Metro İstanbul |
 | Yollar, semtler, mekânlar, binalar | © [OpenStreetMap](https://www.openstreetmap.org/copyright) katkıcıları, ODbL |
+| Yokuşlar | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) (Mapzen, AWS): SRTM ve GMTED2010 (USGS), ETOPO1 (NOAA), EU-DEM (Copernicus) |
 | Altlık harita | [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://www.openmaptiles.org) |
 | Hava | [Open-Meteo](https://open-meteo.com), CC BY 4.0 |
 | Arayüz | [MapLibre](https://maplibre.org), [deck.gl](https://deck.gl), [Three.js](https://threejs.org), [React](https://react.dev) |

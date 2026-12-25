@@ -191,8 +191,8 @@ const CHARGER: Shape = {
       kit.box("#b01a1a", [back - 0.035, e * 0.44, 0.695], [0.03, 0.74, 0.075]);
     }));
     // R/T'nin kuyruğu saran şeridi
-    shell.band("#f1f1ee", s, -2.16, -2.34, 0.006);
-    shell.band("#f1f1ee", s, -2.38, -2.42, 0.006);
+    shell.band("#f1f1ee", s, -2.16, -2.34, 0.024);
+    shell.band("#f1f1ee", s, -2.38, -2.42, 0.024);
   },
   pop: { from: [-0.2, 0, 0], build: (shell) => shell.part(HEAD, (kit) => both((e) => { for (const y of [0.52, 0.69]) kit.rod("#f3f6f6", [2.64, e * y, 0.565], [2.685, e * y, 0.565], 0.072, 14); for (const y of [0.52, 0.69]) kit.faces("#f3f6f6", [disc([2.686, e * y, 0.565], 0.072, 14)]); })) },
 }; // prettier-ignore
@@ -220,7 +220,7 @@ const MUSTANG: Shape = {
         for (let i = 0; i < 4; i++) kit.box("#0d0e10", [-1.02 - i * 0.2, 0, 1.235 - i * 0.072], [0.17, 0.86, 0.02]);
       });
     });
-    shell.panel("#101214", s, 1.98, 0.86, 0.5, 0.007);
+    shell.panel("#101214", s, 1.98, 0.86, 0.5, 0.02);
     shell.part(CHROME, (kit) => {
       kit.box("#dfe4e7", [front + 0.045, 0, 0.51], [0.02, 0.22, 0.07]);
       kit.box("#dfe4e7", [front + 0.03, 0, 0.665], [0.04, 1.14, 0.018]);
@@ -503,6 +503,9 @@ function wheel(r: number, wide: number, sides: number, rim: Rim): BufferGeometry
 
 const SHAPES: Partial<Record<CarId, Shape>> = { taksi: MODERN, charger: CHARGER, mustang: MUSTANG, sahin: SAHIN, accord: ACCORD, broadway: BROADWAY, tesla: TESLA };
 
+/** Kokpitin kurulduğu ölçüler; otobüste ve minibüste yoktur. */
+export const shapeOf = (id: CarId): Shape | undefined => SHAPES[id];
+
 /** Haritadaki otobüs ve minibüs, gerçek ölçüsüne getirilmiş. */
 function coach(id: CarId): BufferGeometry {
   const spec = carOf(id);
@@ -554,11 +557,53 @@ export function playerCar(id: CarId): PlayerModel {
 }
 
 export type Squad = "taksi" | "araba" | "sahin" | "broadway" | "minibus" | "otobus";
-/** Trafikteki ve kaldırıma çıkmış arabalar: uzaktan görülür, daha az üçgen. */
-export function trafficCar(kind: Squad): { body: BufferGeometry; length: number; width: number } {
-  if (kind === "minibus" || kind === "otobus") return { body: coach(kind), length: carOf(kind).length, width: carOf(kind).width };
+export interface TrafficModel {
+  body: BufferGeometry;
+  length: number;
+  width: number;
+  base: number;
+  wheel: number;
+}
+/** Sinyal lambaları: solda 11, sağda 12. */
+const BLINK = [11, 12];
+/** Trafikteki ve kaldırıma çıkmış arabalar: uzaktan görülür, daha az üçgen. Tekerlekleri gölgelendiricide döner (`aHub`). */
+export function trafficCar(kind: Squad): TrafficModel {
+  const big = kind === "minibus" || kind === "otobus";
+  const spec = carOf(big ? kind : "taksi");
   const shape = kind === "sahin" ? SAHIN : kind === "broadway" ? BROADWAY : MODERN;
-  return { body: sedan(shape, false, kind === "taksi"), length: shape.body[0][0] * 2, width: shape.body[5][4] * 2 };
+  const body = big ? coach(kind) : sedan(shape, false, kind === "taksi");
+  const [length, width] = big ? [spec.length, spec.width] : [shape.body[0][0] * 2, shape.body[5][4] * 2];
+  const lamps = new Shell();
+  for (const [e, code] of [[1, BLINK[0]], [-1, BLINK[1]]] as const)
+    lamps.part(code, (kit) => {
+      for (const x of [1, -1]) kit.box("#ff9a1f", [x * (length / 2 - (big ? 0.02 : 0.1)), e * (width / 2 - (big ? 0.2 : 0.16)), big ? 0.85 : 0.6], [0.09, 0.2, 0.09]);
+    });
+  const parts = [body, lamps.done()];
+  const count = parts.reduce((n, g) => n + g.getAttribute("position").count, 0);
+  const out = new BufferGeometry();
+  for (const [name, size] of [["position", 3], ["normal", 3], ["color", 3], ["aKind", 1]] as const) {
+    const all = new Float32Array(count * size);
+    let at = 0;
+    for (const g of parts) {
+      all.set(g.getAttribute(name).array, at);
+      at += g.getAttribute(name).array.length;
+    }
+    out.setAttribute(name, new BufferAttribute(all, size));
+  }
+  // Sedanın gövdesi dört tekerlekle biter: ön sol, ön sağ, arka sol, arka sağ.
+  const hubs = new Float32Array(count * 4);
+  if (!big) {
+    const spokes = wheel(shape.wheel, 0.2, 8, shape.rim);
+    const each = spokes.getAttribute("position").count;
+    const first = body.getAttribute("position").count - each * 4;
+    const track = shape.body[5][4] - 0.1;
+    for (let i = 0; i < each * 4; i++) {
+      const n = Math.floor(i / each);
+      hubs.set([shape.axles[n >> 1], n % 2 ? -track : track, shape.wheel, n < 2 ? 1 : 0], (first + i) * 4);
+    }
+  }
+  out.setAttribute("aHub", new BufferAttribute(hubs, 4));
+  return { body: out, length, width, base: big ? spec.base : shape.axles[0] - shape.axles[1], wheel: big ? spec.wheel : shape.wheel };
 }
 /** İstanbul sokaklarının renkleri: çoğu beyaz, gri, siyah. */
 export const PAINTS = ["#f4f5f5", "#f4f5f5", "#e7e9ea", "#c5c9cc", "#9aa0a4", "#6b7176", "#2b2f33", "#1d2023", "#1d2023", "#8d1f22", "#b3342b", "#23406b", "#3d6ea5", "#cfc4ad", "#5f6b4f"];

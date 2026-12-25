@@ -76,7 +76,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
       if (!plan || DUTIES[plan.mode].ground === "road") world.current?.rescue();
     } else {
       const next = world.current!.nextView();
-      setNote(t(next === "chase" ? "Arkadan" : next === "far" ? "Uzaktan" : "Sürücü gözünden"));
+      setNote(t(next === "chase" ? "Arkadan" : next === "far" ? "Uzaktan" : next === "hood" && ground === "road" ? "Kaput üstünden" : "Sürücü gözünden"));
     }
   };
   const happened = useRef<(what: ShiftEvent, card: Card | null) => void>(() => {});

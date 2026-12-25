@@ -26,7 +26,7 @@ vec3 hazed(vec3 color, vec3 at, vec3 eye, vec3 haze, vec3 sun, vec3 tone) {
   return mix(color, mix(haze, tone, toward * 0.34), f);
 }`;
 
-const LIT = "uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uEye; uniform float uNight, uLit, uSnow, uWet, uTime;";
+export const LIT = "uniform vec3 uSun, uSunColor, uAmbient, uHorizon, uZenith, uEye; uniform float uNight, uLit, uSnow, uWet, uTime;";
 
 /** `NEAR`: bu yarıçapın içi ayrıntılı bina; `FAR`: dışı tek kutu. */
 export const HOUSE_VERTEX = `
@@ -42,7 +42,10 @@ void main() {
   vRise = 1.0 - smoothstep(uReach * 0.95, uReach, d);
 #endif
   world.z *= vRise;
-  vNormal = aNormal.xyz; vKind = floor(aNormal.w * 127.0 + 0.5); vUv = aUv; vTint = aTint; vWorld = world.xyz;
+  // Yamaçtaki binanın tabanı aşağı uzar: vadi yanında altı açık kalmaz.
+  float sunk = step(position.z, 0.05) * 9.0;
+  world.z -= sunk;
+  vNormal = aNormal.xyz; vKind = floor(aNormal.w * 127.0 + 0.5); vUv = aUv - vec2(0.0, sunk); vTint = aTint; vWorld = world.xyz;
   gl_Position = projectionMatrix * viewMatrix * world;
   if (vRise <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -56,12 +59,13 @@ void main() {
 export const HOUSE_SKIRT_VERTEX = `
 attribute float aDark; varying float vDark; uniform vec2 uCenter; uniform float uReach;
 void main() {
-  vec4 world = modelMatrix * vec4(position.xy, 0.0, 1.0);
+  // Kaldırımın üstünde kalsın
+  vec4 world = modelMatrix * vec4(position.xy, 0.15, 1.0);
   vDark = aDark * (1.0 - smoothstep(uReach * 0.25, uReach * 0.6, distance(world.xy, uCenter)));
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
 
-const FLOOR_LIGHT = `
+export const FLOOR_LIGHT = `
 vec3 floorLight(vec3 base) {
   vec3 light = uAmbient + uSunColor * max(uSun.z, 0.0) * 0.72;
   base = mix(base, vec3(dot(base, vec3(0.35, 0.45, 0.2))) * vec3(0.86, 0.96, 1.14), uNight * 0.5);
@@ -74,12 +78,31 @@ export const LAND_VERTEX = `
 varying vec3 vWorld;
 void main() { vec4 world = modelMatrix * vec4(position, 1.0); vWorld = world.xyz; gl_Position = projectionMatrix * viewMatrix * world; }`;
 export const LAND_FRAGMENT = `
-varying vec3 vWorld; ${LIT}
+varying vec3 vWorld; ${LIT} uniform float uGarden, uTown;
 ${NOISE}${AIR}${FLOOR_LIGHT}
 void main() {
   float w = max(fwidth(vWorld.x), fwidth(vWorld.y));
   float detail = 1.0 - smoothstep(0.15, 0.6, w);
   vec3 base = vec3(0.70, 0.665, 0.60) * (0.9 + 0.16 * vnoise(vWorld.xy * 0.045) + 0.07 * detail * (vnoise(vWorld.xy * 2.3) - 0.5));
+  if (uTown > 0.01) {
+    // Bitişik düzende binaların arası: beton avlu ve yer yer parke
+    vec2 cell = vWorld.xy / vec2(0.42, 0.21); cell.x += 0.5 * mod(floor(cell.y), 2.0);
+    float joint = max(step(fract(cell.x), 0.06), step(fract(cell.y), 0.12)) * (1.0 - smoothstep(0.03, 0.12, w));
+    vec3 yard = vec3(0.585, 0.57, 0.545) * (0.88 + 0.2 * vnoise(vWorld.xy * 0.09) + 0.1 * detail * (vnoise(vWorld.xy * 3.1) - 0.5));
+    vec3 brick = vec3(0.56, 0.52, 0.48) * (0.9 + 0.14 * hash21(floor(cell))) * (1.0 - 0.22 * joint);
+    base = mix(base, mix(yard, brick, smoothstep(0.52, 0.56, vnoise(vWorld.xy * 0.03 + 17.0))), uTown);
+  }
+  if (uGarden > 0.01) {
+    // Yeni semtte binaların arası: bakımsız çim, basılmış toprak, yer yer beton
+    float patch1 = vnoise(vWorld.xy * 0.032 + 5.0) * 0.6 + vnoise(vWorld.xy * 0.11) * 0.28 + 0.12 * vnoise(vWorld.xy * 0.5);
+    float blade = mix(0.5, vnoise(vWorld.xy * vec2(9.0, 7.0)) * 0.6 + vnoise(vWorld.xy * 2.6) * 0.4, detail);
+    vec3 grass = mix(vec3(0.36, 0.43, 0.22), vec3(0.54, 0.55, 0.32), vnoise(vWorld.xy * 0.19 + 9.0)) * (0.78 + 0.44 * blade);
+    vec3 soil = vec3(0.56, 0.48, 0.38) * (0.86 + 0.28 * blade);
+    vec3 paved = vec3(0.6, 0.59, 0.565) * (0.94 + 0.1 * vnoise(vWorld.xy * 0.7));
+    vec3 yard = mix(soil, grass, smoothstep(0.36, 0.5, patch1));
+    yard = mix(yard, paved, smoothstep(0.63, 0.66, vnoise(vWorld.xy * 0.026 + 31.0)));
+    base = mix(base, yard, uGarden);
+  }
   base = mix(base, vec3(0.93, 0.96, 0.99), uSnow * 0.94);
   vec3 color = floorLight(base) + beam(base, vWorld, vec3(0.0, 0.0, 1.0));
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
@@ -101,6 +124,8 @@ ${NOISE}${AIR}${FLOOR_LIGHT}
 float stripe(float d, float wide, float w) { return (1.0 - smoothstep(wide - w * 0.5, wide + w * 0.7, d)) * min(1.0, wide * 2.4 / max(w, 0.0001)); }
 void main() {
   float side = vRoad.x, along = vRoad.y, halfWide = vRoad.z, face = floor(vRoad.w + 0.5);
+  // Kesirli tür: geçidi ham veriden gelen yol
+  bool real = vRoad.w - face > 0.12;
   vec2 at = vWorld.xy;
   float ws = fwidth(side), wa = fwidth(along);
   float w = max(fwidth(at.x), fwidth(at.y));
@@ -179,7 +204,7 @@ void main() {
       float drawn = both > 0.5 ? step(3.7, halfWide) : 1.0;
       paint = max(paint, line * inner * open * drawn);
       // Kavşak ağzında yaya geçidi ve dur çizgisi
-      if (halfWide > 3.0 && !busway && (both > 0.5 || lanes < 2.5)) {
+      if (!busway && (real || (halfWide > 3.0 && (both > 0.5 || lanes < 2.5)))) {
         float zebra = smoothstep(1.3 - wa, 1.3 + wa, room) * (1.0 - smoothstep(4.3 - wa, 4.3 + wa, room));
         float bars = smoothstep(-ws, ws, 0.25 - abs(fract(side / 1.05) - 0.5)) * step(abs(side), halfWide - 0.45);
         paint = mix(paint, bars * 0.95, zebra);
@@ -273,8 +298,12 @@ ${NOISE}${AIR}
 void main() {
   vec3 n = normalize(vNormal);
   vec3 base = vec3(0.74, 0.745, 0.735) * (0.93 + 0.12 * vnoise(vWorld.xy * 0.7 + vWorld.z));
+  // Kısa normal: refüjün koyu parkesi
+  if (length(vNormal) < 0.7) base *= vec3(0.66, 0.65, 0.63);
   vec3 color = base * (uAmbient * (0.72 + 0.28 * n.z) + uSunColor * max(dot(n, uSun), 0.0) * 0.62);
   color += base * vec3(1.0, 0.62, 0.3) * uNight * uLit * 0.3 + beam(base, vWorld, n);
+  // Tünelin içi: gün ışığı ulaşmaz, tavan lambaları aydınlatır.
+  if (length(vNormal) > 2.0) color = vec3(1.0, 0.93, 0.76);
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
 }`;
 
@@ -331,7 +360,7 @@ void main() {
 export const CAR_VERTEX = `
 attribute vec3 color; attribute float aKind; varying vec3 vNormal, vWorld, vColor; varying float vKind, vStop;
 #ifdef USE_INSTANCING
-attribute float aStop;
+attribute float aStop; attribute vec4 aHub; attribute vec3 aMove; uniform float uTime;
 #else
 uniform float uStop;
 #endif
@@ -339,18 +368,32 @@ uniform vec3 uPaint;
 void main() {
   mat4 place = modelMatrix;
   vec3 paint = uPaint;
+  vec3 at = position, facing = normal;
+  float kind = aKind;
 #ifdef USE_INSTANCING
   place = modelMatrix * instanceMatrix;
   vStop = aStop;
+  // Tekerlek göbeğinin çevresinde döner, öndekiler direksiyonla kırılır.
+  if (aHub.z > 0.0) {
+    float c = cos(aMove.x), s = sin(aMove.x);
+    at -= aHub.xyz;
+    at = vec3(at.x * c + at.z * s, at.y, at.z * c - at.x * s);
+    facing = vec3(facing.x * c + facing.z * s, facing.y, facing.z * c - facing.x * s);
+    float a = aMove.y * aHub.w, k = cos(a), q = sin(a);
+    at = vec3(at.x * k - at.y * q, at.x * q + at.y * k, at.z) + aHub.xyz;
+    facing = vec3(facing.x * k - facing.y * q, facing.x * q + facing.y * k, facing.z);
+  }
+  // Sinyal: 11 sol, 12 sağ
+  if (aKind > 10.5) kind = (aKind < 11.5 ? aMove.z > 0.5 : aMove.z < -0.5) && fract(uTime * 1.5 + instanceMatrix[3].x * 0.37) < 0.55 ? 12.0 : 0.0;
 #else
   vStop = uStop;
 #endif
 #ifdef USE_INSTANCING_COLOR
   paint = instanceColor;
 #endif
-  vec4 world = place * vec4(position, 1.0);
-  vWorld = world.xyz; vNormal = normalize(mat3(place) * normal);
-  vKind = aKind;
+  vec4 world = place * vec4(at, 1.0);
+  vWorld = world.xyz; vNormal = normalize(mat3(place) * facing);
+  vKind = kind;
   vColor = abs(aKind - 1.0) < 0.5 ? color * paint : color;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
@@ -377,6 +420,7 @@ void main() {
   else if (abs(vKind - 4.0) < 0.5) color = mix(color * 0.8, vec3(1.0, 0.16, 0.1), max(uNight * 0.62, vStop));
   else if (abs(vKind - 5.0) < 0.5) color = mix(vColor, vec3(1.0, 0.86, 0.6), 0.5) * 0.92;
   else if (abs(vKind - 6.0) < 0.5) color = mix(color, vColor * 1.08, uNight);
+  else if (vKind > 11.5) color = vec3(1.0, 0.62, 0.12) * 1.05;
   else if (vKind > 6.5) color = around * mix(vec3(1.0), vColor, 0.45) * (0.72 + 0.4 * n.z) + uSunColor * shine * 1.2 + base * light * 0.16;
   else color += uSunColor * shine * 0.12;
   if (uSelf < 0.5) color += beam(base, vWorld, n);
@@ -506,14 +550,15 @@ varying vec2 vLine; varying vec3 vWorld; uniform vec3 uTone; uniform float uTime
 void main() {
   float ahead = vLine.y - uFrom;
   float side = abs(vLine.x);
-  // Ok başı: kenarlar geride, orta önde
-  float beat = fract((vLine.y + side * 1.5) / 7.0 - uTime * 0.9);
-  float arrow = smoothstep(0.0, 0.08, beat) * smoothstep(0.42, 0.34, beat);
-  float edge = smoothstep(1.0, 0.86, side);
-  float a = edge * (0.46 + 0.5 * arrow) * smoothstep(3.0, 14.0, ahead) * (1.0 - smoothstep(190.0, 300.0, ahead));
-  // Koyu hat renkleri asfaltta kaybolmasın
-  vec3 lit = mix(uTone, vec3(1.0), 0.16 + 0.3 * (1.0 - max(uTone.r, max(uTone.g, uTone.b))));
-  gl_FragColor = vec4(mix(lit, vec3(1.0), arrow * 0.5) * (1.0 - uNight * 0.1), a * 0.92);
+  // Yola boyanmış ayrı ok başları: arada asfalt görünür. Yavaşça ileri akar.
+  float at = fract((vLine.y + side * 1.15) / 8.0 - uTime * 0.32) * 8.0;
+  float w = fwidth(vLine.y) + 0.02;
+  float arrow = smoothstep(0.0, w, at) * (1.0 - smoothstep(0.95, 0.95 + w, at)) * (1.0 - smoothstep(0.9, 1.0, side));
+  // Uzakta oklar sıkışınca ince, soluk bir ize döner.
+  float far = smoothstep(0.7, 2.2, w);
+  float a = mix(arrow, 0.2 * (1.0 - smoothstep(0.3, 0.6, side)), far) * smoothstep(5.0, 13.0, ahead) * (1.0 - smoothstep(110.0, 190.0, ahead));
+  vec3 lit = mix(uTone, vec3(1.0), 0.22 + 0.3 * (1.0 - max(uTone.r, max(uTone.g, uTone.b))));
+  gl_FragColor = vec4(lit * (1.0 - uNight * 0.1), a * 0.86);
 }`;
 /** Sıradaki durağın göğe uzanan ışığı. */
 export const BEAM_VERTEX = `
@@ -641,5 +686,137 @@ void main() {
   if (t.a < 0.5) discard;
   vec3 n = normalize(vNormal);
   vec3 color = t.rgb * (uAmbient * 0.85 + uSunColor * max(dot(n, uSun), 0.0) * 0.6 + uNight * uLit * 0.25) + beam(t.rgb, vWorld, n) * 1.6;
+  gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
+}`;
+
+/** Binaya asılı parçalar: balkon, tente, tezgâh. `aRoot` binanın ortasıdır, onunla aynı yükseklikte durur. */
+export const FRONT_VERTEX = `
+attribute vec3 color; attribute float aKind; attribute vec3 aRoot; varying vec3 vNormal, vWorld, vColor; varying float vKind, vStop;
+uniform vec2 uCenter; uniform float uLit, uFront;
+void main() {
+  vec3 at = position;
+  // Uzakta balkon duvara çekilir; birden belirmez.
+  float d = distance(instanceMatrix[3].xy, uCenter);
+  float shrink = 1.0 - smoothstep(uFront * 0.72, uFront * 0.94, d);
+  at.x = at.x * shrink + 0.03 * (1.0 - shrink);
+  // İnce demir bir pikselden dar kalacağı yerde çekilir; yoksa yanıp söner.
+  if (aKind > 9.5) { at *= 1.0 - smoothstep(26.0, 46.0, d); }
+  vec4 world = modelMatrix * instanceMatrix * vec4(at, 1.0);
+  vWorld = world.xyz; vNormal = normalize(mat3(instanceMatrix) * normal); vStop = 0.0;
+  vKind = aKind; vColor = color;
+  if (abs(aKind - 1.0) < 0.5) { vKind = 0.0; vColor = color * instanceColor; }
+  // Balkon kapısının camı: akşam bazı salonlarda ışık yanar.
+  if (aKind > 9.5) vKind = 0.0;
+  else if (aKind > 8.5) { bool on = aRoot.z < uLit * 0.75; vKind = on ? 6.0 : 7.0; vColor = on ? vec3(1.0, 0.83, 0.55) : vec3(0.3, 0.38, 0.44); }
+  gl_Position = projectionMatrix * viewMatrix * world;
+  // Tam çekilen balkon hiç çizilmez: duvarla aynı düzlemde kalıp titremesin.
+  if (d > uFront * 0.94) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+/** Vitrin düzlemi: 4,6 metre en, 3,4 metre boy. */
+export const SHOP_VERTEX = `
+attribute vec2 aRoot; attribute vec3 aShop; varying vec2 vAt; varying vec3 vWorld, vNormal; varying vec3 vShop;
+void main() {
+  vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+  vAt = vec2(uv.x * 4.6, uv.y * 3.4); vShop = aShop; vWorld = world.xyz; vNormal = normalize(mat3(instanceMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+export const SHOP_FRAGMENT = `
+varying vec2 vAt; varying vec3 vWorld, vNormal; varying vec3 vShop; ${LIT}
+${NOISE}${AIR}
+float slab(vec2 p, vec2 c, vec2 h, vec2 aa) { vec2 d = abs(p - c) - h; vec2 k = 1.0 - smoothstep(-aa, aa, d); return k.x * k.y; }
+float dot1(vec2 p, vec2 c, float r, float aa) { return 1.0 - smoothstep(r - aa, r + aa, distance(p, c)); }
+void main() {
+  vec2 p = vAt; float kind = floor(vShop.x + 0.5), seed = vShop.y;
+  vec2 aa = max(fwidth(p) * 0.7, vec2(0.004)); float a1 = max(aa.x, aa.y);
+  float near = 1.0 - smoothstep(0.03, 0.12, a1);
+  // Çerçevenin rengi ve içerisi türden gelir
+  vec3 frame = vec3(0.2, 0.21, 0.23), room = vec3(0.34, 0.33, 0.31), lamp = vec3(1.0, 0.9, 0.72);
+  if (kind == 1.0) { frame = vec3(0.93, 0.94, 0.94); room = vec3(0.86, 0.9, 0.9); lamp = vec3(0.94, 0.98, 1.0); }
+  else if (kind == 2.0) { frame = vec3(0.86, 0.87, 0.86); room = vec3(0.68, 0.69, 0.66); lamp = vec3(1.0, 0.98, 0.92); }
+  else if (kind == 3.0) { frame = vec3(0.3, 0.2, 0.13); room = vec3(0.36, 0.26, 0.18); lamp = vec3(1.0, 0.76, 0.44); }
+  else if (kind == 4.0) { frame = vec3(0.46, 0.29, 0.16); room = vec3(0.6, 0.46, 0.31); lamp = vec3(1.0, 0.8, 0.5); }
+  else if (kind == 5.0) { frame = vec3(0.55, 0.58, 0.6); room = vec3(0.52, 0.58, 0.63); lamp = vec3(0.86, 0.94, 1.0); }
+  else if (kind == 6.0) { frame = vec3(0.12, 0.12, 0.13); room = vec3(0.62, 0.55, 0.56); lamp = vec3(1.0, 0.92, 0.86); }
+  else if (kind == 7.0) { frame = vec3(0.16, 0.16, 0.17); room = vec3(0.74, 0.7, 0.64); lamp = vec3(1.0, 0.93, 0.8); }
+  else if (kind == 8.0) { frame = vec3(0.78, 0.79, 0.79); room = vec3(0.62, 0.64, 0.63); lamp = vec3(0.96, 0.98, 1.0); }
+  else if (kind == 9.0) { frame = vec3(0.88, 0.88, 0.87); room = vec3(0.86, 0.84, 0.82); lamp = vec3(1.0, 0.92, 0.88); }
+  vec3 inside = room * (0.62 + 0.38 * smoothstep(0.0, 2.6, p.y));
+  vec2 g = p; float h1;
+  if (kind == 1.0 || kind == 2.0 || kind == 0.0 || kind == 9.0) {
+    // Raflar: eczanede beyaz kutular, markette rengârenk ürünler
+    float tall = kind == 1.0 ? 0.3 : 0.4; vec2 cell = vec2(p.x / (kind == 1.0 ? 0.11 : 0.17), (p.y - 0.3) / tall);
+    vec2 id = floor(cell) + floor(seed * 90.0), f = fract(cell);
+    vec3 goods = kind == 1.0 ? mix(vec3(0.97), vec3(hash21(id), 0.55 + 0.3 * hash21(id + 5.0), 0.75), 0.28 + 0.3 * step(0.8, hash21(id + 9.0))) : 0.25 + 0.7 * vec3(hash21(id), hash21(id + 7.0), hash21(id + 13.0));
+    float box = step(0.08, f.x) * step(f.x, 0.94) * step(0.08, f.y) * step(f.y, 0.5 + 0.35 * hash21(id + 3.0)) * step(p.y, 2.15) * step(0.3, p.y);
+    if (kind == 9.0) { goods = mix(vec3(0.72, 0.2, 0.18), vec3(0.9, 0.62, 0.55), hash21(id)); box *= step(p.y, 1.25); }
+    inside = mix(inside, goods * 0.92, box * near * 0.85);
+    inside = mix(inside, frame * 0.8, step(f.y, 0.08) * step(p.y, 2.15) * step(0.3, p.y) * near * 0.7);
+  } else if (kind == 4.0) {
+    // Ekmek rafları
+    vec2 cell = vec2(p.x / 0.34, (p.y - 0.35) / 0.42); vec2 id = floor(cell), f = fract(cell);
+    float loaf = 1.0 - smoothstep(0.8, 1.0, length((f - vec2(0.5, 0.32)) / vec2(0.45, 0.26)));
+    inside = mix(inside, mix(vec3(0.86, 0.6, 0.3), vec3(0.66, 0.38, 0.16), hash21(id + seed)) * (0.75 + 0.5 * f.y), loaf * step(p.y, 2.3) * step(0.35, p.y) * near);
+    inside = mix(inside, vec3(0.35, 0.22, 0.12), step(f.y, 0.07) * step(p.y, 2.3) * near);
+  } else if (kind == 3.0) {
+    // Masalar, oturanlar ve sarkıt lambalar
+    float x = fract(p.x / 1.15) * 1.15; float id = floor(p.x / 1.15) + floor(seed * 50.0);
+    inside = mix(inside, vec3(0.2, 0.13, 0.08), slab(vec2(x, p.y), vec2(0.57, 0.78), vec2(0.36, 0.03), aa));
+    inside = mix(inside, vec3(0.2, 0.13, 0.08), slab(vec2(x, p.y), vec2(0.57, 0.4), vec2(0.03, 0.38), aa));
+    float sits = step(0.35, hash21(vec2(id, 3.0)));
+    vec3 shirt = 0.2 + 0.6 * vec3(hash21(vec2(id, 1.0)), hash21(vec2(id, 2.0)), hash21(vec2(id, 4.0)));
+    inside = mix(inside, shirt, sits * slab(vec2(x, p.y), vec2(0.14, 0.92), vec2(0.13, 0.27), aa * 3.0));
+    inside = mix(inside, vec3(0.75, 0.56, 0.44), sits * dot1(vec2(x, p.y), vec2(0.15, 1.34), 0.11, a1));
+    inside = mix(inside, vec3(1.0, 0.86, 0.55), dot1(vec2(x, p.y), vec2(0.57, 1.98), 0.1, a1));
+  } else if (kind == 5.0) {
+    // Banka: buzlu cam, danışma, sağda bankamatik
+    inside = mix(inside, vec3(0.78, 0.84, 0.88), step(1.0, p.y) * step(p.y, 1.55) * 0.7);
+    inside = mix(inside, vec3(0.3, 0.34, 0.38), slab(p, vec2(1.2, 0.6), vec2(0.8, 0.5), aa));
+  } else if (kind == 6.0) {
+    // Kuaför: aynalar ve koltuklar
+    float x = fract(p.x / 1.4) * 1.4;
+    inside = mix(inside, vec3(0.8, 0.86, 0.9), slab(vec2(x, p.y), vec2(0.7, 1.5), vec2(0.36, 0.5), aa));
+    inside = mix(inside, vec3(0.14, 0.13, 0.14), slab(vec2(x, p.y), vec2(0.7, 0.62), vec2(0.27, 0.32), aa * 2.0));
+  } else if (kind == 7.0) {
+    // Vitrin mankenleri
+    float x = fract(p.x / 0.95) * 0.95; float id = floor(p.x / 0.95) + floor(seed * 50.0);
+    vec3 cloth = 0.15 + 0.75 * vec3(hash21(vec2(id, 1.0)), hash21(vec2(id, 2.0)), hash21(vec2(id, 4.0)));
+    float body = slab(vec2(x, p.y), vec2(0.47, 1.35), vec2(0.17 + 0.06 * (1.75 - p.y) * step(p.y, 1.3), 0.38), aa * 2.0);
+    inside = mix(inside, cloth, body); inside = mix(inside, cloth * 0.45, slab(vec2(x, p.y), vec2(0.47, 0.68), vec2(0.13, 0.32), aa * 2.0));
+    inside = mix(inside, vec3(0.9, 0.86, 0.8), dot1(vec2(x, p.y), vec2(0.47, 1.88), 0.1, a1));
+  } else {
+    // Büro ve muayenehane: şerit perde
+    inside = mix(inside, vec3(0.86, 0.87, 0.85), 0.75 * step(0.25, fract(p.y * 9.0)) * step(1.15, p.y));
+  }
+  // Doğrama: kenarlar, kapı ve bölmeler
+  float side = seed > 0.5 ? 3.75 : 0.85;
+  float glassy = slab(p, vec2(2.3, 1.42), vec2(2.18, 1.1), aa);
+  float bars = max(max(slab(p, vec2(side - 0.5, 1.3), vec2(0.035, 1.3), aa), slab(p, vec2(side + 0.5, 1.3), vec2(0.035, 1.3), aa)), slab(p, vec2(2.3, 2.12), vec2(2.2, 0.03), aa));
+  bars = max(bars, slab(p, vec2(seed > 0.5 ? 1.6 : 3.0, 1.2), vec2(0.028, 1.2), aa));
+  float door = slab(p, vec2(side, 1.05), vec2(0.46, 1.03), aa);
+  glassy = max(glassy, door);
+  float gleam = smoothstep(0.35, 0.5, fract(p.x * 0.2 + p.y * 0.1 + seed)) * smoothstep(0.75, 0.6, fract(p.x * 0.2 + p.y * 0.1 + seed));
+  vec3 base = frame * (0.92 + 0.08 * vnoise(p * 3.0));
+  vec3 seen = mix(inside, uHorizon, (0.12 + 0.15 * gleam) * (1.0 - uNight * 0.7));
+  base = mix(base, seen, glassy * (1.0 - bars));
+  base = mix(base, vec3(0.8), slab(p, vec2(side + (seed > 0.5 ? -0.36 : 0.36), 1.05), vec2(0.018, 0.22), aa));
+  // Camdaki yazı ve afişler
+  float paper = 0.0; vec3 ink = vec3(1.0);
+  if (kind == 2.0) { vec2 c = vec2(fract(p.x / 1.05) * 1.05, p.y); paper = slab(c, vec2(0.52, 1.72), vec2(0.36, 0.25), aa) * (1.0 - door); ink = mix(vec3(0.9, 0.16, 0.14), vec3(0.98, 0.83, 0.14), step(0.5, hash21(vec2(floor(p.x / 1.05), seed)))); ink = mix(ink, vec3(1.0), slab(c, vec2(0.52, 1.68), vec2(0.22, 0.09), aa)); }
+  else if (kind == 1.0) { paper = slab(p, vec2(2.3, 2.28), vec2(2.15, 0.13), aa); ink = vec3(0.82, 0.1, 0.12); }
+  else if (kind == 5.0) { vec2 c = p - vec2(seed > 0.5 ? 0.62 : 3.98, 1.1); paper = slab(c, vec2(0.0), vec2(0.36, 0.95), aa); ink = mix(vec3(0.24, 0.3, 0.36), vec3(0.4, 0.78, 0.95), slab(c, vec2(0.0, 0.35), vec2(0.21, 0.17), aa)); ink = mix(ink, vec3(0.7), slab(c, vec2(0.0, -0.05), vec2(0.16, 0.08), aa)); }
+  else if (kind == 8.0) { paper = slab(p, vec2(2.3, 1.1), vec2(2.15, 0.06), aa) * 0.8; ink = vec3(0.3, 0.45, 0.6); }
+  base = mix(base, ink, paper);
+  // Tabela sandığı ve su basmanı
+  float board = step(2.62, p.y);
+  base = mix(base, vec3(0.16, 0.17, 0.18), board);
+  base = mix(base, vec3(0.42, 0.4, 0.38), (1.0 - smoothstep(0.24, 0.24 + aa.y, p.y)) * (1.0 - door));
+  vec3 n = normalize(vNormal);
+  vec3 color = base * (uAmbient * 0.86 + uSunColor * max(dot(n, uSun), 0.0) * 0.6);
+  // Eczane ve bankamatik hep yanar; öteki dükkânların bir bölümü akşam kapalıdır.
+  float open = kind == 1.0 || kind == 5.0 ? 1.0 : step(vShop.z, 0.25 + uLit * 0.6);
+  float shine = max(glassy * (1.0 - bars) * 0.92, paper) * open * (1.0 - board);
+  color = mix(color, mix(inside * lamp * 1.25, ink, paper), shine * max(uNight, 0.12));
+  color += base * vec3(1.0, 0.62, 0.3) * uNight * uLit * 0.22 + beam(base, vWorld, n);
   gl_FragColor = vec4(hazed(color, vWorld, uEye, uHorizon, uSun, uSunColor), 1.0);
 }`;

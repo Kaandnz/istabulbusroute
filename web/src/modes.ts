@@ -15,6 +15,12 @@ export const modes = {
     active = next.size ? next : new Set(GROUPS);
     listeners.forEach((f) => f());
   },
+  /** Gizlenenler de geri gelir. */
+  all() {
+    if (active.size === GROUPS.length) return;
+    active = new Set(GROUPS);
+    listeners.forEach((f) => f());
+  },
   subscribe(f: () => void) {
     listeners.add(f);
     return () => listeners.delete(f);

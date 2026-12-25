@@ -15,16 +15,28 @@ export function makeGrid(segments: ArrayLike<number>, size: number, reach: (i: n
   const count = new Uint32Array(CELLS * CELLS + 1);
   const n = segments.length / 4;
   const over = (i: number, visit: (k: number) => void) => {
-    const [x0, y0, x1, y1] = [segments[i * 4], -segments[i * 4 + 1], segments[i * 4 + 2], -segments[i * 4 + 3]];
+    const x0 = segments[i * 4];
+    const y0 = -segments[i * 4 + 1];
+    const x1 = segments[i * 4 + 2];
+    const y1 = -segments[i * 4 + 3];
     const r = reach(i);
-    for (let cy = at(Math.min(y0, y1) - r, cell); cy <= at(Math.max(y0, y1) + r, cell); cy++)
-      for (let cx = at(Math.min(x0, x1) - r, cell); cx <= at(Math.max(x0, x1) + r, cell); cx++) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const long = dx * dx + dy * dy || 1;
+    const far = (cell * 0.7072 + r) ** 2;
+    const [u0, u1] = [at(Math.min(x0, x1) - r, cell), at(Math.max(x0, x1) + r, cell)];
+    const [v0, v1] = [at(Math.min(y0, y1) - r, cell), at(Math.max(y0, y1) + r, cell)];
+    for (let cy = v0; cy <= v1; cy++)
+      for (let cx = u0; cx <= u1; cx++) {
         // Çapraz uzun parça, kutusundaki her göze değil yalnız geçtiği gözlere yazılır.
-        const [mx, my] = [(cx + 0.5) * cell, (cy + 0.5) * cell];
-        const [dx, dy] = [x1 - x0, y1 - y0];
+        const mx = (cx + 0.5) * cell - x0;
+        const my = (cy + 0.5) * cell - y0;
         const edge = cx === 0 || cy === 0 || cx === CELLS - 1 || cy === CELLS - 1;
-        const t = Math.min(1, Math.max(0, ((mx - x0) * dx + (my - y0) * dy) / (dx * dx + dy * dy || 1)));
-        if (edge || Math.hypot(mx - x0 - dx * t, my - y0 - dy * t) < cell * 0.7072 + r) visit(cy * CELLS + cx);
+        let t = (mx * dx + my * dy) / long;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = mx - dx * t;
+        const ey = my - dy * t;
+        if (edge || ex * ex + ey * ey < far) visit(cy * CELLS + cx);
       }
   };
   for (let i = 0; i < n; i++) over(i, (k) => count[k + 1]++);
@@ -39,4 +51,18 @@ export function makeGrid(segments: ArrayLike<number>, size: number, reach: (i: n
 export function look(grid: Grid, x: number, y: number, visit: (i: number) => void): void {
   const k = at(-y, grid.cell) * CELLS + at(x, grid.cell);
   for (let i = grid.start[k]; i < grid.start[k + 1]; i++) visit(grid.items[i]);
+}
+
+/** Noktanın parçaya uzaklığı ve en yakın yerinin oranı. */
+export function foot(s: ArrayLike<number>, i: number, x: number, y: number): [d: number, t: number] {
+  // En sık çağrılan hesap: ara dizi kurulmaz.
+  const px = x - s[i * 4];
+  const py = y - s[i * 4 + 1];
+  const dx = s[i * 4 + 2] - s[i * 4];
+  const dy = s[i * 4 + 3] - s[i * 4 + 1];
+  let t = (px * dx + py * dy) / (dx * dx + dy * dy || 1);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const ex = px - dx * t;
+  const ey = py - dy * t;
+  return [Math.sqrt(ex * ex + ey * ey), t];
 }

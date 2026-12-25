@@ -4,19 +4,25 @@
  */
 import {
   AdditiveBlending,
+  AlwaysStencilFunc,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   Color,
+  DataTexture,
   DirectionalLight,
   DoubleSide,
   DynamicDrawUsage,
   EqualStencilFunc,
+  FloatType,
   Group,
   HemisphereLight,
   IncrementStencilOp,
   InstancedMesh,
   KeepStencilOp,
+  NotEqualStencilFunc,
+  RedFormat,
+  ReplaceStencilOp,
   LessEqualDepth,
   LinearMipmapLinearFilter,
   Matrix4,
@@ -49,10 +55,12 @@ import { SPANS, TURN } from "../alive/spans";
 import { alive } from "../alive/state";
 import { Weather } from "../alive/weather";
 import { clock } from "../clock";
+import { distance } from "../format";
 import { mixRgb, PLANET } from "../map/style";
 import { daylight } from "../map/sun";
 import { DAY, NIGHT } from "../palette";
 import { metrobusTail, playerCar } from "./cars";
+import { Cockpit } from "./cockpit";
 import { type CarId, carOf, CARS, type CarSpec } from "./garage";
 import { DECKS, lift } from "./decks";
 import { BoatMotion } from "./boat";
@@ -64,11 +72,15 @@ import { type Craft, Motion, type Pedals, type Surroundings } from "./physics";
 import { RailMotion } from "./rail";
 import type { CarRoute } from "./road";
 import { cableway, type Halt, Halts, laneOf, Pin, Ribbon, Tunnel, Wake } from "./scenery";
+import { Hills, hilly, onHills, SIDE } from "./hills";
+import { Fronts } from "./fronts";
+import { GROUND, styleAt } from "./quarters";
 import * as S from "./shaders";
 import { Street } from "./street";
 import { type Card, levels, Shift, type ShiftEvent, type ShiftStop } from "./shift";
 import type { Sketch } from "./Ask";
 import { CarSound, prepare } from "./sound";
+import { EDGE_FRAGMENT, EDGE_VERTEX } from "./edges.shaders";
 import { footprint, Terrain } from "./terrain";
 import { Track, type Turn, type Way } from "./track";
 import { Traffic } from "./traffic";
@@ -87,8 +99,8 @@ const TIERS = [
 ];
 const FULL = TIERS[TIERS.length - 1];
 
-export type View = "chase" | "far" | "hood";
-const VIEWS: View[] = ["chase", "far", "hood"];
+export type View = "chase" | "cockpit" | "far" | "hood";
+const VIEWS: View[] = ["chase", "cockpit", "far", "hood"];
 
 export interface Goal {
   name: string;
@@ -153,13 +165,14 @@ export class DriveWorld {
   private light: Light = makeLight();
   private sun = new DirectionalLight("#fff4e2", 2.7);
   private air = new HemisphereLight("#ffffff", "#c9d3d0", 2.9);
+  private voidTone = new Color();
   private stone = withSnow(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), true);
   private cables = new MeshBasicMaterial({ vertexColors: true });
   private uniforms = {
     uSun: u(v3()), uSunColor: u(v3()), uAmbient: u(v3()), uHorizon: u(v3()), uZenith: u(v3()), uEye: u(v3()), uMoon: u(v3()), uWater: u(v3()), uFog: u(v3()),
     uNight: u(0), uLit: u(0), uSnow: u(0), uWet: u(0), uTime: u(0), uWind: u(0), uMoonlight: u(0), uGloom: u(0), uGolden: u(0),
-    uCenter: u(new Vector2()), uReach: u(900), uShadeReach: u(300), uShift: u(new Vector2()), uShadow: u(0.2),
-    uBeam: u(new Vector4(0, 0, 1, 0)), uBeamOn: u(0), uHazeLong: u(2600), uSize: u(900), uScale: u(900),
+    uCenter: u(new Vector2()), uGarden: u(-1), uTown: u(0), uReach: u(900), uShadeReach: u(300), uShift: u(new Vector2()), uShadow: u(0.2),
+    uHills: u<DataTexture | null>(null), uHillBox: u(new Vector4(0, 0, 1, SIDE)), uBeam: u(new Vector4(0, 0, 1, 0)), uBeamOn: u(0), uHazeLong: u(2600), uSize: u(900), uScale: u(900),
   }; // prettier-ignore
   private materials: ShaderMaterial[] = [];
   private mat = this.makeMaterials();
@@ -178,7 +191,8 @@ export class DriveWorld {
       }, // prettier-ignore
     }),
   );
-  private land = new Mesh(new PlaneGeometry(1, 1), this.mat.land);
+  private land = new Mesh(landGrid(), this.mat.land);
+  private hills!: Hills;
 
   // --- Şehir
   private workers = Array.from({ length: 2 }, () => new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" }));
@@ -209,6 +223,9 @@ export class DriveWorld {
   private wagons: Group[] = [];
   private tail: { node: Mesh; heading: number } | null = null;
   private body = new Group();
+  /** Arabanın dış gövdesi; sürücü koltuğundan bakınca gizlenir. */
+  private shell: Mesh | null = null;
+  private perch: [x: number, z: number] = [0, 0];
   private frame = new Group();
   private wheels: { node: Group; roll: Mesh; front: boolean }[] = [];
   private blob = new Mesh(new PlaneGeometry(1, 1), this.mat.blob);
@@ -219,6 +236,7 @@ export class DriveWorld {
   private turned = 0;
   private traffic: Traffic;
   private signs = new Signs(this.uniforms);
+  private fronts: Fronts;
   private street = new Street(this.uniforms, this.mat.fixture);
   private skids: Skids;
   private puffs: Puffs;
@@ -236,11 +254,20 @@ export class DriveWorld {
   private lookPitch = 0;
   private looked = -10;
   private far = 1;
+  /** Tünele girilmişlik, 0..1. */
+  private vault = 0;
   private shake = 0;
+  /** Çarpmanın kamerayı savurması: yatay yay. */
+  private jolt = { x: 0, y: 0, vx: 0, vy: 0 };
+  private bumped = 0;
+  private scraped = 0;
+  /** Sürücü koltuğu; ilk oturuşta kurulur. */
+  private cockpit: Cockpit | null = null;
   private fov = 58;
   private raised = 0.2;
   private eye = v3();
   private lens = v3();
+  private aimed = v3();
 
   readonly pedals: Pedals = { gas: 0, brake: 0, steer: 0, hand: false };
   private goal: Goal | null = null;
@@ -299,14 +326,24 @@ export class DriveWorld {
     const [bx, by] = toWorld(at.lon, at.lat);
     this.base = [Math.round(bx), Math.round(by)];
     this.terrain = new Terrain(this.base);
+    this.hills = new Hills({ origin: ORIGIN, base: this.base }, new URL("./", document.baseURI).href);
+    const heights = new DataTexture(this.hills.data, SIDE, SIDE, RedFormat, FloatType);
+    this.uniforms.uHills.value = heights;
+    this.hills.onChange = () => {
+      const { x, y, cell } = this.hills.box;
+      this.uniforms.uHillBox.value.set(x, y, cell, SIDE);
+      heights.needsUpdate = true;
+    };
+    for (const m of [this.stone, this.cables]) hilly(m, this.uniforms);
     this.terrain.hidden = (x, y) => this.halts.covers(x, y);
     host.append(this.canvas);
     this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, stencil: true, powerPreference: "high-performance" });
     this.renderer.setClearColor(0x000000, 1);
     this.camera.up.set(0, 0, 1);
 
-    this.sky.renderOrder = 1;
-    this.land.renderOrder = 2;
+    // Önce gök ve yer, sonra üstündekiler: zemin derinliği tepenin ardını gizler.
+    this.sky.renderOrder = -20;
+    this.land.renderOrder = -14;
     this.sky.frustumCulled = this.land.frustumCulled = false;
     this.town.add(this.sky, this.land, this.weather.group);
     this.scene.add(this.sun, this.air, this.town, this.frame, this.blob, this.halts.group, this.ribbon.mesh, this.wake.mesh, this.pin.group, this.curtain);
@@ -333,10 +370,11 @@ export class DriveWorld {
     this.traffic = new Traffic(this.mat.car, this.mat.blob, 34, FULL.stall);
     this.skids = new Skids(this.mat.skid);
     this.puffs = new Puffs(this.mat.puff);
-    this.town.add(this.bulbs, this.signs.group, this.street.group, this.traffic.group, this.skids.mesh, this.puffs.points);
+    this.fronts = new Fronts(this.mat.front, this.mat.shop, this.phone);
+    this.town.add(this.bulbs, this.fronts.group, this.signs.group, this.street.group, this.traffic.group, this.skids.mesh, this.puffs.points);
 
     this.frame.add(this.body);
-    this.cat = new Mesh(streetCat("sarman"), new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
+    this.cat = new Mesh(streetCat("sarman"), hilly(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), this.uniforms));
     this.cat.scale.setScalar(0.62);
     this.body.add(this.cat);
     this.motion = this.car = new Motion(CARS[0]);
@@ -369,26 +407,29 @@ export class DriveWorld {
   }
 
   private makeMaterials() {
-    const make = (vertexShader: string, fragmentShader: string, extra: ShaderMaterialParameters = {}, own: object = {}) => {
-      const m = new ShaderMaterial({ vertexShader, fragmentShader, uniforms: { ...this.uniforms, ...own }, ...extra });
+    const make = (vertexShader: string, fragmentShader: string, extra: ShaderMaterialParameters = {}, own: object = {}, root?: string) => {
+      const m = new ShaderMaterial({ vertexShader: onHills(vertexShader, root), fragmentShader, uniforms: { ...this.uniforms, ...own }, ...extra });
       this.materials.push(m);
       return m;
     };
     // Yer düzlemi derinlik yazmaz: katmanları sırayla, binaların ardında kalan yeri hiç çizmeden boyanır.
-    const flat = { depthWrite: false };
+    // Alt geçidin ağzı kalıp tamponunda işaretlidir: zemin katmanları orayı boyamaz, aşağısı görünür.
+    const flat = { depthWrite: false, stencilWrite: true, stencilRef: 128, stencilFunc: NotEqualStencilFunc, stencilFuncMask: 128, stencilWriteMask: 0 };
     const once = { transparent: true, depthWrite: false, side: DoubleSide, stencilWrite: true, stencilFunc: EqualStencilFunc, stencilRef: 0, stencilZPass: IncrementStencilOp, stencilFail: KeepStencilOp };
     const soft = { transparent: true, depthWrite: false };
     const light = { transparent: true, depthWrite: false, blending: AdditiveBlending };
     const house = S.AIR + BUILDING_FRAGMENT;
     return {
-      house: make(S.HOUSE_VERTEX, house, { defines: { DRIVE: 1 } }),
-      distant: make(S.HOUSE_VERTEX, house, { defines: { DRIVE: 1, FAR: 1 } }),
+      house: make(S.HOUSE_VERTEX, house, { defines: { DRIVE: 1 } }, {}, HOME),
+      distant: make(S.HOUSE_VERTEX, house, { defines: { DRIVE: 1, FAR: 1 } }, {}, HOME),
       houseShade: make(S.HOUSE_SHADOW_VERTEX, SHADOW_FRAGMENT, once),
       skirt: make(S.HOUSE_SKIRT_VERTEX, SKIRT_FRAGMENT, soft),
-      land: make(S.LAND_VERTEX, S.LAND_FRAGMENT, flat),
+      land: make(LAND_DEEP, S.LAND_FRAGMENT, { ...flat, depthWrite: true }),
       street: make(S.STREET_VERTEX, S.STREET_FRAGMENT, { ...flat, side: DoubleSide }),
       raised: make(S.STREET_VERTEX, S.STREET_FRAGMENT, { side: DoubleSide }),
+      pit: make(S.LAND_VERTEX, "void main() { gl_FragColor = vec4(0.0); }", { colorWrite: false, depthWrite: false, side: DoubleSide, stencilWrite: true, stencilRef: 128, stencilFunc: AlwaysStencilFunc, stencilWriteMask: 128, stencilZPass: ReplaceStencilOp }),
       guard: make(S.GUARD_VERTEX, S.GUARD_FRAGMENT, { side: DoubleSide }),
+      edge: make(EDGE_VERTEX, EDGE_FRAGMENT, { side: DoubleSide }),
       sea: make(S.LAND_VERTEX, S.SEA_FRAGMENT, { ...flat, side: DoubleSide }),
       quay: make(S.QUAY_VERTEX, S.QUAY_FRAGMENT, { ...soft, side: DoubleSide }),
       car: make(S.CAR_VERTEX, S.CAR_FRAGMENT, { side: DoubleSide }, { uPaint: u(new Vector3(1, 1, 1)), uStop: u(0), uSelf: u(0) }),
@@ -396,9 +437,11 @@ export class DriveWorld {
       selfShade: make(PLAIN_SHADOW_VERTEX, SHADOW_FRAGMENT, once),
       plainShade: make(PLAIN_SHADOW_VERTEX, SHADOW_FRAGMENT, once),
       blob: make(S.BLOB_VERTEX, S.BLOB_FRAGMENT, soft),
-      tree: make(S.TREE_VERTEX, S.TREE_FRAGMENT, { vertexColors: true }),
+      tree: make(S.TREE_VERTEX, S.TREE_FRAGMENT, { vertexColors: true }, {}, STEM),
       treeShade: make(TREE_SHADE_VERTEX, SHADOW_FRAGMENT, once),
-      fixture: make(FIXTURE_VERTEX, S.CAR_FRAGMENT, {}, { uSelf: u(0) }),
+      fixture: make(FIXTURE_VERTEX, S.CAR_FRAGMENT, {}, { uSelf: u(0) }, STEM),
+      front: make(S.FRONT_VERTEX, S.CAR_FRAGMENT, { side: DoubleSide }, { uSelf: u(0), uFront: u(200) }, "aRoot.xy"),
+      shop: make(S.SHOP_VERTEX, S.SHOP_FRAGMENT, {}, {}, "aRoot"),
       pool: make(S.POOL_VERTEX, S.POOL_FRAGMENT, light),
       bulb: make(S.BULB_VERTEX, S.BULB_FRAGMENT, light),
       skid: make(S.SKID_VERTEX, S.SKID_FRAGMENT, soft),
@@ -446,7 +489,11 @@ export class DriveWorld {
     this.tint(this.spec.paints[0]);
     const model = playerCar(id);
     this.strip();
-    this.body.add(new Mesh(model.body, this.mat.self));
+    this.cockpit?.dispose();
+    this.cockpit = null;
+    this.shell = new Mesh(model.body, this.mat.self);
+    this.perch = model.perch;
+    this.body.add(this.shell);
     const shade = new Mesh(model.body, this.mat.selfShade);
     shade.renderOrder = 3;
     this.body.add(shade);
@@ -463,15 +510,18 @@ export class DriveWorld {
     this.pop = model.pop && { mesh: new Mesh(model.pop.body, this.mat.self), from: model.pop.from, open: 0 };
     if (this.pop) this.body.add(this.pop.mesh);
     this.cat.position.set(model.perch[0], 0, model.perch[1]);
+    this.cat.scale.setScalar(0.62);
     this.blob.scale.set(this.spec.length * 1.22, this.spec.width * 1.6, 1);
     this.car.spec = this.spec;
     this.motion = this.car;
     this.rail = this.boat = null;
     if (id === "metrobus") {
       const node = new Mesh(metrobusTail(), this.mat.self);
+      node.frustumCulled = false;
       this.scene.add(node);
       this.tail = { node, heading: this.motion.heading };
     }
+    this.uncull();
     prepare(id);
     this.sound?.become(id);
   }
@@ -746,7 +796,8 @@ export class DriveWorld {
       if (duty.ground === "road") {
         if (!terrain.roads(p.x, p.y, 5).length) return;
         const { curb, z } = this.lane(p.x, p.y, angle);
-        this.halts.settle(i, p.x, p.y, z, angle, curb + 0.5);
+        const out = curb + 1.5;
+        this.halts.settle(i, p.x, p.y, z || terrain.kerb(p.x + Math.sin(angle) * out, p.y - Math.cos(angle) * out), angle, curb + 0.5);
       } else {
         // İskele kıyıda durur: durağın çevresinde denize en yakın yer ve denizin yönü aranır.
         let best: { x: number; y: number; d: number } | null = null;
@@ -789,7 +840,8 @@ export class DriveWorld {
     const { s, p } = roads.find((r) => Math.abs(Math.cos(r.p.angle - angle)) > 0.8 && (!r.s.info.oneway || Math.cos(r.p.angle - angle) > 0)) ?? roads.find((r) => r.s.d < r.s.info.half) ?? {};
     if (!s || !p) return { aside: 0, curb: 4, z: 0 };
     const center = (p.x - x) * Math.sin(angle) - (p.y - y) * Math.cos(angle);
-    return { aside: center + (s.info.oneway ? 0 : Math.max(0.3, Math.min(s.info.half * 0.5, 2.6, s.info.half - this.spec.width / 2 - 0.9))), curb: center + s.info.half, z: this.terrain.deck(s.info, x, y) };
+    // Tek yönde çift şerit varsa orta, çizginin üstüdür: sağdaki şeridin ortası gösterilir.
+    return { aside: center + (s.info.oneway ? (s.info.lanes > 1 && s.info.lanes % 2 === 0 ? s.info.half / s.info.lanes : 0) : Math.max(0.3, Math.min(s.info.half * 0.5, 2.6, s.info.half - this.spec.width / 2 - 0.9))), curb: center + s.info.half, z: this.terrain.deck(s, x, y) };
   };
 
   endShift() {
@@ -819,6 +871,8 @@ export class DriveWorld {
   }
   nextView(): View {
     this.view = VIEWS[(VIEWS.indexOf(this.view) + 1) % VIEWS.length];
+    // Trenin ve vapurun ön bakışı zaten kaptanındır.
+    if (this.view === "cockpit" && this.motion !== this.car) this.view = "far";
     return this.view;
   }
   /** Basılı tutuldukça kamera arabanın önünden arkaya bakar. */
@@ -869,6 +923,7 @@ export class DriveWorld {
     this.sound?.stop();
     this.traffic.dispose();
     this.signs.dispose();
+    this.fronts.dispose();
     this.street.dispose();
     this.scene.traverse((node) => (node as Mesh).geometry?.dispose());
     for (const m of [...this.materials, this.stone, this.cables, this.cat.material as MeshLambertMaterial, this.sky.material]) m.dispose();
@@ -936,7 +991,7 @@ export class DriveWorld {
         return [lx - this.base[0], ly - this.base[1], l.clear!];
       });
       const job: GroundJob = {
-        id, url: this.url, z: Z, x: t.x, y: t.y, base: this.base, cleared: near, detail: t.detail, trees: this.phone ? 700 : 1500,
+        id, url: this.url, z: Z, x: t.x, y: t.y, base: this.base, cleared: near, detail: t.detail, trees: this.phone ? 700 : 1500, home: new URL("./", document.baseURI).href,
         origin: { x: ORIGIN.x + this.base[0] * ORIGIN.unit, y: ORIGIN.y - this.base[1] * ORIGIN.unit, unit: ORIGIN.unit },
       }; // prettier-ignore
       this.waiting.set(id, (tile) => {
@@ -999,7 +1054,7 @@ export class DriveWorld {
       for (let i = 0; i < at.length / 3; i++) at.set([tile.water.position[i * 2], tile.water.position[i * 2 + 1], 0], i * 3);
       g.setAttribute("position", new BufferAttribute(at, 3));
       g.setIndex(new BufferAttribute(tile.water.index, 1));
-      add(g, this.mat.sea, 3, whole);
+      add(g, this.mat.sea, -13, whole);
     }
     if (detail) {
       if (tile.water.shoreIndex.length) {
@@ -1030,16 +1085,30 @@ export class DriveWorld {
         return g;
       };
       const green = strip(tile.strip, tile.green);
-      add(green, this.mat.street, 4, whole);
-      add(strip(tile.strip, tile.under, green), this.mat.street, 5, whole);
-      add(strip(tile.strip, tile.over, green), this.mat.street, 6, whole);
+      add(green, this.mat.street, -12, whole);
+      add(strip(tile.strip, tile.under, green), this.mat.street, -11, whole);
+      add(strip(tile.strip, tile.over, green), this.mat.street, -10, whole);
       if (tile.raised.index.length) add(strip(tile.raised, tile.raised.index), this.mat.raised, 0, whole);
+      if (tile.pit.index.length) {
+        const g = new BufferGeometry();
+        g.setAttribute("position", new BufferAttribute(tile.pit.position, 3));
+        g.setIndex(new BufferAttribute(tile.pit.index, 1));
+        add(g, this.mat.pit, -15, whole);
+      }
       if (tile.guard.index.length) {
         const g = new BufferGeometry();
         g.setAttribute("position", new BufferAttribute(tile.guard.position, 3));
         g.setAttribute("normal", new BufferAttribute(tile.guard.normal, 3));
         g.setIndex(new BufferAttribute(tile.guard.index, 1));
         add(g, this.mat.guard, 0, whole);
+      }
+      if (tile.edges?.index.length) {
+        const g = new BufferGeometry();
+        g.setAttribute("position", new BufferAttribute(tile.edges.position, 3));
+        g.setAttribute("aEdge", new BufferAttribute(tile.edges.edge, 4));
+        g.setAttribute("aFace", new BufferAttribute(tile.edges.normal, 4, true));
+        g.setIndex(new BufferAttribute(tile.edges.index, 1));
+        add(g, this.mat.edge, 0, whole);
       }
       this.terrain.add(key, tile);
       this.dressed.x = Infinity;
@@ -1071,7 +1140,7 @@ export class DriveWorld {
       const node = new Group();
       node.position.set(tile.corner[0], tile.corner[1], 0);
       const g = this.geometry(data);
-      const bounds = new Sphere(new Vector3(data.at[0], data.at[1], data.at[3] / 2), Math.hypot(c.r, data.at[3] / 2));
+      const bounds = new Sphere(new Vector3(data.at[0], data.at[1], data.at[3] / 2 + this.hills.at(c.at[0], c.at[1])), Math.hypot(c.r, data.at[3] / 2) + 30);
       g.boundingSphere = bounds;
       const shadow = new Mesh(g, this.mat.houseShade);
       shadow.renderOrder = 3;
@@ -1120,6 +1189,11 @@ export class DriveWorld {
       node.add(new Mesh(solid, this.stone), new Mesh(cables, this.cables));
     } else {
       const mesh = new Mesh(buildLandmark(place), this.stone);
+      if (deck) {
+        // Yolu biz döşeriz; modelin açık renkli tabanı şeritlerin arasından beyaz yama gibi görünmesin.
+        const [at, up, tone] = ["position", "normal", "color"].map((name) => mesh.geometry.getAttribute(name));
+        for (let i = 0; i < at.count; i++) if (up.getZ(i) > 0.9 && Math.abs(at.getZ(i) - deck.height) < 1.2) tone.setXYZ(i, 0.2, 0.195, 0.18);
+      }
       node.add(mesh);
       mesh.geometry.computeBoundingBox();
       const box = mesh.geometry.boundingBox!;
@@ -1131,8 +1205,14 @@ export class DriveWorld {
       }
       if (box.max.z > 1) this.terrain.footings.push(footprint(mesh.geometry.getAttribute("position").array, node.position.x, node.position.y, node.rotation.z));
     }
+    node.traverse((o) => (o.frustumCulled = false));
     this.town.add(node);
     next.node = node;
+  }
+
+  /** Araziye çizerken oturan nesnenin kutusu düz zemindedir; tepede yanlışlıkla görünmez sayılmasın. */
+  private uncull() {
+    for (const group of [this.frame, this.halts.group, this.blob, this.wake.mesh, ...this.wagons]) group.traverse((o) => (o.frustumCulled = false));
   }
 
   /** Ağaç, lamba ve park etmiş arabalar yalnız yakında durur. */
@@ -1173,7 +1253,7 @@ export class DriveWorld {
       const [bx, by] = [lx + Math.cos(a) * 1.85, ly + Math.sin(a) * 1.85];
       if (i < tier.lamps) {
         this.lamps.setMatrixAt(this.lamps.count++, m.makeRotationZ(a).setPosition(lx, ly, z));
-        this.pools.setMatrixAt(this.pools.count++, m.makeScale(25, 25, 1).setPosition(bx, by, z + 0.05));
+        this.pools.setMatrixAt(this.pools.count++, m.makeScale(25, 25, 1).setPosition(bx, by, z + 0.17));
       }
       if (n < bulbs.count) bulbs.setXYZ(n++, bx, by, z + 7.6);
     });
@@ -1181,9 +1261,23 @@ export class DriveWorld {
     bulbs.needsUpdate = true;
     for (const mesh of [...this.trees, ...this.treeShades, this.lamps, this.pools]) mesh.instanceMatrix.needsUpdate = true;
     this.signs.gather(this.terrain, x, y, this.phone ? 70 : 110);
+    for (const { tile } of this.terrain.tiles.values()) {
+      const [u, v] = [x - tile.corner[0], tile.corner[1] - y];
+      if (u >= 0 && v >= 0 && u < tile.size && v < tile.size) {
+        // Semt değişince boş yerin hâli yavaşça değişir.
+        const [garden, town] = tile.dressed ? GROUND[styleAt(x + this.base[0], y + this.base[1])] : [0, 0];
+        const k = this.uniforms.uGarden.value < 0 ? 1 : 0.35;
+        this.uniforms.uGarden.value = Math.max(0, this.uniforms.uGarden.value) + (garden - Math.max(0, this.uniforms.uGarden.value)) * k;
+        this.uniforms.uTown.value += (town - this.uniforms.uTown.value) * k;
+      }
+    }
+    const fronts = this.phone ? 110 : 200;
+    this.mat.front.uniforms.uFront.value = fronts;
+    this.fronts.gather(this.terrain, x, y, fronts);
     this.street.gather(this.terrain, x, y, this.phone ? 110 : 190, (px, py) => this.halts.covers(px, py));
     this.traffic.park(this.terrain, x, y, this.phone ? 130 : 210, (px, py) => this.halts.covers(px, py));
     this.traffic.most = tier.traffic;
+    this.uncull();
   }
 
   // --- Kare -------------------------------------------------------------------------
@@ -1235,18 +1329,26 @@ export class DriveWorld {
     }
   }
 
-  private loop = () => {
+  /** Ekranın kare süresi (sn) ve gerçek zamana borç; sarsıntısız akış için süre yumuşatılır, borç sonraki karelere yayılır. */
+  private beat = 1 / 60;
+  private debt = 0;
+  private loop = (stamp: number) => {
     this.raf = requestAnimationFrame(this.loop);
-    const now = performance.now();
-    const gap = now - this.last;
-    this.last = now;
-    const dt = Math.min(0.06, gap / 1000);
+    // Saat, kodun çalıştığı an değil karenin ekrana gideceği andır; yoksa her şey birkaç santim ileri geri titrer.
+    const gap = Math.max(0, stamp - this.last);
+    this.last = stamp;
+    const real = Math.min(0.06, gap / 1000);
+    this.beat += (real - this.beat) * (Math.abs(real - this.beat) > this.beat * 0.6 ? 0.5 : 0.08);
+    this.debt = Math.max(-0.03, Math.min(0.03, this.debt + real - this.beat));
+    const dt = Math.max(0, Math.min(0.06, this.beat + this.debt * 0.1));
+    this.debt -= dt - this.beat;
     this.time += dt;
     this.before();
     this.stream();
     if (!this.terrain.tiles.size) return;
     // Çevredeki sokakların tamamı inmeden yerleşilmez; yoksa uzak bir caddeye düşülür.
-    if (!this.landed && !this.around) return;
+    const level = this.hills.near(this.motion.x, this.motion.y);
+    if (!this.landed && (!this.around || !level)) return;
     if (!this.landed) {
       const { x, y } = this.motion;
       if (this.job) this.placeAtStart();
@@ -1296,23 +1398,44 @@ export class DriveWorld {
     const around: Surroundings = {
       floor: (x, y, z) => {
         const f = terrain.floor(x, y, z);
-        return { z: f.z, paved: f.paved || (job?.plan.mode === "metrobus" && job.track.find(x, y, this.along, 200).d < 3.4), grip: slick };
+        return { z: f.z, paved: f.paved || (job?.plan.mode === "metrobus" && job.track.find(x, y, this.along, 200).d < 3.4), grip: slick, rough: f.rough };
       },
+      slope: boat ? undefined : (x, y) => this.hills.slope(x, y),
       hits: boat
         ? this.shore
         : (x, y, z, r, hit) => {
             terrain.hits(x, y, z, r, hit);
+            // Trafikteki araba duvar değildir: ağır araç onu önüne katar.
             traffic.hits(x, y, z, r, hit);
           },
     };
-    motion.crash = 0;
+    motion.crash = this.car.bump = 0;
     const fast = motion === this.car ? 1 : this.rate;
     const n = Math.max(1, Math.ceil(dt * 120 * (boat ? 0.5 : 1)) * fast);
     for (let i = 0; i < n; i++) motion.step((dt * fast) / n, pedals, around);
     if (motion.crash > 1.5) {
       this.sound?.thump(motion.crash);
-      if (!this.calm) this.shake = Math.min(1, this.shake + motion.crash * 0.05);
+      if (!this.calm) {
+        this.shake = Math.min(1, this.shake + motion.crash * 0.035);
+        // Kamera darbenin geldiği yana savrulur, yay geri çeker.
+        const at = motion.heading + (motion.crashAt ?? 0);
+        const push = Math.min(1, motion.crash / 14) * 4.6;
+        this.jolt.vx += Math.cos(at) * push;
+        this.jolt.vy += Math.sin(at) * push;
+        this.cockpit?.jolt(motion.crash, motion.crashAt ?? 0);
+      }
       if (motion.crash > 6) for (let i = 0; i < 6; i++) this.puffs.add(motion.x + (Math.random() - 0.5) * 2, motion.y + (Math.random() - 0.5) * 2, motion.z + 0.6, 1.1, 0.3);
+    }
+    if (motion === this.car) {
+      const { car } = this;
+      if (car.bump > 0.45 && this.time - this.bumped > 0.16) {
+        this.bumped = this.time;
+        this.sound?.thump(Math.min(2.4, car.bump));
+      }
+      if (car.scrape > 1.5 && this.time - this.scraped > 0.07) {
+        this.scraped = this.time;
+        this.sound?.scrape(car.scrape);
+      }
     }
     const hour = (this.hour ?? clock.now()) / 3600;
     const busy = hour < 6 ? 0.35 : hour < 7 || hour > 22 ? 0.6 : 1;
@@ -1328,7 +1451,7 @@ export class DriveWorld {
     }
     this.street.update(dt, this.time);
     [traffic.night, traffic.time] = [this.street.night, this.time];
-    traffic.step(dt, terrain, { x: motion.x, y: motion.y, z: motion.z, heading: motion.heading, speed: motion.speed, length: this.spec.length }, busy);
+    traffic.step(dt, terrain, { x: motion.x, y: motion.y, z: motion.z, heading: motion.heading, speed: motion.speed, length: this.spec.length, width: this.spec.width }, busy);
 
     // Deniz: araba batar, son güvenli yolda yeniden doğar.
     if (motion !== this.car) this.sunk = 0;
@@ -1367,7 +1490,7 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       if (d < 24) route.s = s;
       route.off = d > 34 || back ? route.off + dt : 0;
       if (route.off > 2.2 && motion.paved && motion.speed > 1 && this.time - this.sought > 4) void this.seek();
-      this.ribbon.show(route.track, route.s, 0.95, 270, this.lane);
+      this.ribbon.show(route.track, route.s, 0.7, 200, this.lane);
       if (route.track.length - route.s < 26 && d < 24) return this.reach(goal);
     } else if (this.time - this.sought > 12 && motion.speed > 1) void this.seek();
     if (away < goal.r) this.reach(goal);
@@ -1414,25 +1537,32 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       this.ribbon.show(track, at.s, 3.2, 900, () => ({ aside: 0, z: 0.05 }));
       if (Math.hypot(dock.x - motion.x, dock.y - motion.y) < 260) this.ribbon.hide();
       this.wake.update(dt, motion.x - Math.cos(motion.heading) * this.spec.length * 0.46, motion.y - Math.sin(motion.heading) * this.spec.length * 0.46, motion.heading, Math.abs(motion.ahead), this.spec.width);
-    } else if (!rail) this.ribbon.show(track, s, 1.05, 240, this.lane);
+    } else if (!rail) this.ribbon.show(track, s, 0.75, 200, this.lane);
     this.ribbon.paint(plan.color);
     this.tunnel?.update(rail!.s);
   }
 
   private pose(dt: number) {
     const { motion, spec } = this;
-    const ease = 1 - Math.exp(-dt * 7);
-    // Gövde virajda dışa, frende öne yatar.
-    this.roll += (Math.max(-0.12, Math.min(0.12, motion.spin * motion.ahead * 0.0042 * spec.sway)) - this.roll) * ease;
-    this.dive += (Math.max(-0.05, Math.min(0.06, -motion.push * 0.0038 * spec.sway)) - this.dive) * ease;
-    const rough = motion.paved ? 0 : Math.min(0.03, motion.speed * 0.002);
+    const { car } = this;
+    // Gövde yaylarının üstünde durur: virajda dışa, frende öne yatar, aşar ve oturur. Sert çarpmada kuyruk kalkar.
+    let [heave, tipped] = [0, 0];
+    if (motion === car) {
+      [this.roll, this.dive, heave] = [car.lean, car.nod, car.heave];
+      tipped = Math.max(0, car.nod - 0.075) * spec.base;
+    } else {
+      const ease = 1 - Math.exp(-dt * 7);
+      this.roll += (Math.max(-0.12, Math.min(0.12, motion.spin * motion.ahead * 0.0042 * spec.sway)) - this.roll) * ease;
+      this.dive += (Math.max(-0.05, Math.min(0.06, -motion.push * 0.0038 * spec.sway)) - this.dive) * ease;
+    }
     this.frame.position.set(motion.x, motion.y, motion.z + 0.02 - (this.sunk ? Math.min(2.6, this.sunk ** 2 * 1.2) : 0));
     this.frame.rotation.set(0, -motion.pitch, motion.heading, "ZYX");
-    this.body.rotation.set(this.roll + Math.sin(this.time * 31) * rough * 0.5, this.dive + (this.sunk ? 0.16 : 0), 0);
-    this.body.position.z = Math.sin(this.time * 23) * rough + (motion.speed < 0.5 && this.started ? Math.sin(this.time * 70) * 0.0012 : 0);
+    this.body.rotation.set(this.roll, this.dive + (this.sunk ? 0.16 : 0), 0);
+    this.body.position.z = heave + tipped * 0.55 + (motion.speed < 0.5 && this.started ? Math.sin(this.time * 70) * 0.0012 : 0);
     this.turned += (motion.ahead * dt) / spec.wheel;
-    for (const { node, roll, front } of this.wheels) {
+    for (const [i, { node, roll, front }] of this.wheels.entries()) {
       node.rotation.z = front ? motion.steer : 0;
+      node.position.z = spec.wheel + car.tread[i] + (front ? 0 : tipped * 0.8);
       roll.rotation.y = this.turned;
     }
     if (this.pop) {
@@ -1444,7 +1574,7 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       mesh.visible = this.pop.open > 0.02;
     }
     // Kedi rüzgârda ve virajda dengesini bulur.
-    this.cat.rotation.set(-this.roll * 2.2, -this.dive * 2 - Math.min(0.2, motion.speed * 0.005), Math.sin(this.time * 0.7) * 0.25 - motion.steer * 0.9);
+    this.cat.rotation.set(-this.roll * 1.2, -this.dive * 1.2 - Math.min(0.2, motion.speed * 0.005), Math.sin(this.time * 0.7) * 0.25 - motion.steer * 0.6);
     if (this.boat) {
       // Dalgada hafifçe yalpalar.
       const calm = this.calm ? 0 : 1;
@@ -1487,12 +1617,12 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
   }
 
   private aim(dt: number) {
-    const { motion, spec, camera } = this;
+    const { motion, spec, camera, terrain } = this;
     const portrait = camera.aspect < 0.9;
     const ease = (k: number) => 1 - Math.exp(-dt * k);
     // Kayarken kamera burnun değil gidişin arkasında kalır.
     const course = motion.ahead > 4 ? motion.heading + Math.atan2(motion.aside, motion.ahead) * 0.45 : motion.heading;
-    this.yaw = wrap(this.yaw + wrap(course - this.yaw) * ease(this.view === "hood" ? 30 : 4.6 + motion.speed * 0.1));
+    this.yaw = wrap(this.yaw + wrap(course - this.yaw) * ease(this.view === "hood" || this.view === "cockpit" ? 30 : 4.6 + motion.speed * 0.1));
     if (Math.abs(this.whirl) > 0.05) {
       this.lookYaw = wrap(this.lookYaw - this.whirl * dt);
       this.whirl *= 1 - ease(3.4);
@@ -1508,16 +1638,39 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       this.looked = this.time;
     }
     const kick = this.calm ? 0 : Math.min(1, motion.speed / 50);
-    this.fov += ((portrait ? 70 : 54) + kick * 15 - this.fov) * ease(3);
+    this.fov += (this.cockpit?.group.visible ? (portrait ? 80 : 60) + kick * 7 - this.fov : (portrait ? 70 : 54) + kick * 15 - this.fov) * ease(3);
     camera.fov = this.fov;
     this.shake *= 1 - ease(6);
     const tremble = this.shake * 0.22;
     const [jx, jz] = [Math.sin(this.time * 61) * tremble, Math.sin(this.time * 47 + 1) * tremble];
+    const { jolt } = this;
+    for (const k of ["x", "y"] as const) {
+      const v = `v${k}` as "vx";
+      jolt[v] -= (jolt[k] * 170 + jolt[v] * 15) * dt;
+      jolt[k] += jolt[v] * dt;
+    }
+    const inside = this.view === "cockpit" && motion === this.car && this.started;
+    this.sit(inside, dt);
     const yaw = this.yaw + (this.behind ? Math.PI : this.lookYaw);
     const [c, s] = [Math.cos(yaw), Math.sin(yaw)];
-    const z = this.rail ? motion.z : Math.max(0, motion.z);
+    const z = motion.z;
     const { rail } = this;
-    if (this.view === "hood" || (rail && this.below)) {
+    if (inside) {
+      // Göz gövdeyle birlikte sallanır; bakış yatmanın yalnız bir kısmına uyar, ufuk sakin kalır.
+      const { head } = this.cockpit!;
+      const look = motion.heading + head.turn + (this.behind ? Math.PI : this.lookYaw);
+      const [lc, ls] = [Math.cos(look), Math.sin(look)];
+      this.eye.copy(head.at).applyMatrix4(this.body.matrixWorld);
+      this.eye.z += jz * 0.12;
+      const along = Math.cos(look - motion.heading);
+      const down = (portrait ? 0.15 : 0.1) + this.lookPitch * 0.8 + (this.dive * 0.55 - Math.sin(motion.pitch)) * along;
+      this.lens.set(this.eye.x + lc * 20, this.eye.y + ls * 20, this.eye.z - Math.tan(Math.min(1.2, down)) * 20);
+      // Bakış, arabanın bastığı yokuşun eğimine uyar.
+      const [gx, gy] = this.hills.slope(motion.x, motion.y);
+      this.lens.z += this.hills.at(this.eye.x, this.eye.y) + (gx * lc + gy * ls) * 20 - this.hills.at(this.lens.x, this.lens.y);
+      const bank = this.calm ? 0 : this.roll * 0.4 * along;
+      camera.up.set(-ls * -bank, lc * -bank, 1).normalize();
+    } else if (this.view === "hood" || (this.view === "cockpit" && this.started) || (rail && this.below)) {
       const [hc, hs] = [Math.cos(motion.heading), Math.sin(motion.heading)];
       const at = spec.length > 6 ? spec.length * 0.47 : spec.length * 0.1;
       const high = spec.length > 6 ? spec.height * 0.62 : spec.height * 0.86;
@@ -1548,9 +1701,22 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       const reach = long * Math.cos(pitch) * this.far;
       // Yüksek aracın arkasında kamera tavanın üstüne çıkar, yol görünür.
       const high = spec.height * (spec.height > 2 ? 1.02 : 0.78) + 0.35 + Math.sin(pitch) * long + (1 - this.far) * 1.5;
-      this.eye.set(motion.x - c * reach - s * jx, motion.y - s * reach + c * jx, z + Math.max(0.6, high) + jz);
+      this.eye.set(motion.x - c * reach - s * jx + jolt.x, motion.y - s * reach + c * jx + jolt.y, z + Math.max(0.6, high) + jz);
       const look = wide ? 3 : 5.5;
       this.lens.set(motion.x + c * look, motion.y + s * look, z + Math.min(spec.height * 0.72, 1.6) + Math.sin(motion.pitch) * look * 0.7);
+    }
+    if (!rail && !this.boat && motion.z < -1) {
+      // Tünelde kamera tavanın altında, arabanın hemen arkasında kalır.
+      const roof = terrain.roofed(motion.x, motion.y, motion.z) || terrain.roofed(this.eye.x, this.eye.y, motion.z);
+      this.vault += ((roof ? 1 : 0) - this.vault) * ease(5);
+    } else this.vault *= 1 - ease(5);
+    if (this.vault > 0.01 && this.view !== "hood" && !inside) {
+      const back = Math.hypot(this.eye.x - motion.x, this.eye.y - motion.y) || 1;
+      const near = Math.min(1, (spec.length * 0.6 + 4.2) / back);
+      const k = this.vault;
+      this.eye.x += (motion.x + (this.eye.x - motion.x) * near - this.eye.x) * k;
+      this.eye.y += (motion.y + (this.eye.y - motion.y) * near - this.eye.y) * k;
+      this.eye.z += (Math.min(this.eye.z, motion.z + Math.min(4.1, spec.height + 1.1)) - this.eye.z) * k;
     }
     // Göz yerin altına inince şehir kapanır, tünel açılır; tam ağızda ekran bir an kararır.
     this.below = !!rail && !rail.spec.air && motion.z < -2.4;
@@ -1562,7 +1728,10 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     this.curtain.material.uniforms.uDark.value = mouth;
     this.curtain.visible = mouth > 0.01;
     camera.position.copy(this.eye);
-    camera.lookAt(this.lens);
+    camera.position.z += this.hills.at(this.eye.x, this.eye.y);
+    const aimed = this.aimed.copy(this.lens);
+    aimed.z += this.hills.at(this.lens.x, this.lens.y);
+    camera.lookAt(aimed);
     this.pin.update(dt, this.time, this.eye);
     // Araba seçilirken görüntü yukarı kayar: araba alttaki panelin üstünde kalır.
     this.raised += ((this.started ? 0 : portrait ? 0.17 : 0.2) - this.raised) * ease(4);
@@ -1570,7 +1739,40 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     else if (camera.view?.enabled) camera.clearViewOffset();
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
+    if (inside && this.tier > 1) this.cockpit!.reflect(this.renderer, this.scene, camera, [this.frame, this.blob, this.weather.group, this.signs.group, this.pin.group, ...this.treeShades], (x, y) => this.hills.at(x, y), this.skyBack);
   }
+  /** Sürücü koltuğuna oturtur ya da kaldırır: dış gövde gizlenir, içerisi görünür. */
+  private sit(inside: boolean, dt: number) {
+    const { shell, camera } = this;
+    if (inside && !this.cockpit && shell) {
+      this.cockpit = new Cockpit(this.spec.id, this.spec, shell.geometry, this.mat.self, this.uniforms, !this.phone);
+      this.body.add(this.cockpit.group);
+    }
+    const { cockpit } = this;
+    if (!cockpit || !shell) return;
+    if (cockpit.group.visible !== inside || shell.visible === inside) {
+      cockpit.group.visible = inside;
+      shell.visible = !inside;
+      camera.near = inside ? 0.12 : 0.35;
+      camera.up.set(0, 0, 1);
+      // Göz birden yer değiştirir; görüş açısı da onunla gelir.
+      this.fov = (camera.aspect < 0.9 ? 70 : 54) + (inside ? 8 : 0);
+      const [x, y, z] = inside ? cockpit.seat : [this.perch[0], 0, this.perch[1]];
+      if (this.motion === this.car) this.cat.position.set(x, y, z);
+      this.cat.scale.setScalar(inside ? 0.44 : 0.62);
+    }
+    if (!inside) return;
+    this.body.visible = this.cat.visible = true;
+    cockpit.update(dt, this.car, this.calm);
+    this.frame.updateMatrixWorld(true);
+  }
+  private skyBack = (yaw: number, horizon: number, aspect: number) => {
+    const sky = this.sky.material.uniforms;
+    sky.uHorizonY.value = horizon;
+    sky.uAspect.value = aspect;
+    sky.uTurn.value = Math.PI / 2 - yaw;
+    sky.uDisc.value.set(9, 9);
+  };
 
   private paint(dt: number) {
     const { uniforms: U, light: L, camera, renderer, motion } = this;
@@ -1602,7 +1804,8 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     U.uReach.value = tier.reach;
     U.uShadeReach.value = Math.max(1, tier.shade);
     U.uCenter.value.set(motion.x, motion.y);
-    U.uEye.value.copy(camera.position);
+    // Işık ve pus düz zeminde hesaplanır; göz de oradaki yerinden bakar.
+    U.uEye.value.copy(this.eye);
     const long = weather.sky === "fog" ? 420 : weather.sky === "rain" ? 1300 : weather.sky === "snow" ? 1100 : 3000 - weather.cloud * 900;
     U.uHazeLong.value = Math.min(long, tier.far ? tier.far * 0.95 : tier.reach * 0.75);
     const [c, s] = [Math.cos(motion.heading), Math.sin(motion.heading)];
@@ -1622,8 +1825,10 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     if (night > 0.05) this.cables.color.setHSL((this.time * 0.018) % 1, 0.85, 0.62).lerp(new Color("#8fa3ae"), 1 - night);
     else this.cables.color.set("#8fa3ae");
 
-    this.land.position.set(camera.position.x, camera.position.y, 0);
-    this.land.scale.set(30000, 30000, 1);
+    // Köşeler hep aynı noktalara düşsün: arazi araba giderken kıpırdamaz.
+    const grid = this.hills.box.cell * 4;
+    this.land.position.set(Math.round(camera.position.x / grid) * grid, Math.round(camera.position.y / grid) * grid, 0);
+this.land.scale.set(this.hills.box.cell, this.hills.box.cell, 1);
     this.pools.visible = this.bulbs.visible = night > 0.12;
 
     const sky = this.sky.material.uniforms;
@@ -1646,6 +1851,10 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     const { clientWidth, clientHeight } = this.canvas;
     this.weather.update({ time: this.time, clock: t, zoom: 17, pitch: 70, bearing: 0, mpp: 1, night, center: [0, 0], motion: !this.calm }, dt, weather.sky, weather.strength, weather.wind, clientWidth, clientHeight);
 
+    // Çukurda duvarların ardı boşluk değil betondur; yolun üstündeyken orası zaten görünmez.
+    const day = this.uniforms.uAmbient.value as Vector3;
+    const wall = this.motion.z < -0.3 && !this.rail && !this.boat ? 0.46 : 0;
+    this.renderer.setClearColor(this.voidTone.setRGB(day.x * wall, day.y * wall, day.z * wall, this.renderer.outputColorSpace), 1);
     renderer.render(this.scene, camera);
     if (this.tier > 1 && night > 0.2) {
       const { r, g, b } = L.horizon;
@@ -1704,6 +1913,49 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     const [a, b] = [Math.max(0, shift.next - 1), Math.min(shift.next, stops.length - 1)];
     const long = this.boat ? Math.hypot(docks[a].x - docks[b].x, docks[a].y - docks[b].y) : stops[b].at - stops[a].at;
     return Math.min(1, Math.max(0, 1 - shift.left / Math.max(1, long)));
+  }
+
+  /** Gidilecek yer: haritacıkta görünüyorsa bayrak, dışındaysa kenarda yönünü gösteren ok ve kalan yol. */
+  private pinpoint(paper: CanvasRenderingContext2D, size: number, x: number, y: number, metres: number) {
+    const [mid, red] = [size / 2, "#cf1f2e"];
+    const [dx, dy] = [x - mid, y - mid];
+    const edge = mid - size * 0.1;
+    paper.lineJoin = "round";
+    if (Math.hypot(dx, dy) <= edge) {
+      const [w, h] = [size * 0.105, size * 0.075];
+      paper.lineWidth = size * 0.022;
+      paper.strokeStyle = "#ffffff";
+      paper.fillStyle = red;
+      const flag = new Path2D(`M${x} ${y}V${y - h * 2.1}H${x + w}L${x + w * 0.76} ${y - h * 1.6}L${x + w} ${y - h * 1.1}H${x}`);
+      paper.stroke(flag);
+      paper.fill(flag);
+      paper.lineWidth = size * 0.012;
+      paper.strokeStyle = "#5d0f16";
+      paper.stroke(new Path2D(`M${x} ${y}V${y - h * 2.1}`));
+      return;
+    }
+    const a = Math.atan2(dy, dx);
+    const [ex, ey] = [mid + Math.cos(a) * edge, mid + Math.sin(a) * edge];
+    paper.save();
+    paper.translate(ex, ey);
+    paper.rotate(a);
+    const r = size * 0.05;
+    const arrow = new Path2D(`M${r * 1.3} 0L${-r * 0.8} ${r}L${-r * 0.3} 0L${-r * 0.8} ${-r}Z`);
+    paper.lineWidth = size * 0.028;
+    paper.strokeStyle = "#ffffff";
+    paper.fillStyle = red;
+    paper.stroke(arrow);
+    paper.fill(arrow);
+    paper.restore();
+    paper.font = `600 ${size * 0.075}px "Barlow Semi Condensed", "Arial Narrow", sans-serif`;
+    paper.textAlign = "center";
+    paper.textBaseline = "middle";
+    const [tx, ty] = [mid + Math.cos(a) * (edge - size * 0.14), mid + Math.sin(a) * (edge - size * 0.1)];
+    paper.lineWidth = size * 0.022;
+    paper.strokeStyle = "#ffffff";
+    paper.strokeText(distance(metres), tx, ty);
+    paper.fillStyle = red;
+    paper.fillText(distance(metres), tx, ty);
   }
 
   /** Haritacık: çevredeki yollar, gidiş yönü yukarıda. */
@@ -1773,12 +2025,27 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
     const [tx, ty] = this.goal ? this.local(this.goal.lon, this.goal.lat) : [0, 0];
     const mark = next ?? (this.goal && { x: tx, y: ty });
     if (mark) {
-      const [dx, dy] = [mark.x - motion.x, mark.y - motion.y];
-      const k = Math.min(1, (metres * 0.72) / Math.hypot(dx, dy));
-      dot(dx * k, dy * k, size * 0.052, "#ffffff");
-      dot(dx * k, dy * k, size * 0.037, job ? job.plan.color : "#cf1f2e");
+      const at = paper.getTransform().transformPoint({ x: mark.x - motion.x, y: mark.y - motion.y });
+      paper.setTransform(1, 0, 0, 1, 0, 0);
+      this.pinpoint(paper, size, at.x, at.y, Math.hypot(mark.x - motion.x, mark.y - motion.y));
     }
   }
+}
+
+/** Yer örtüsü, arazi gözü biriminde: yakında sık, uzakta seyrek, ufka kadar. */
+function landGrid(): BufferGeometry {
+  const line = [...Array.from({ length: 49 }, (_, i) => i), ...Array.from({ length: 60 }, (_, i) => 48 + (i + 1) * 4), 340, 480, 800, 2200];
+  const xs = [...line.slice(1).reverse().map((v) => -v), ...line];
+  const n = xs.length;
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array(xs.flatMap((y) => xs.flatMap((x) => [x, y, 0]))), 3));
+  const index: number[] = [];
+  for (let y = 1; y < n; y++) for (let x = 1; x < n; x++) {
+    const k = y * n + x;
+    index.push(k - n - 1, k - n, k, k - n - 1, k, k - 1);
+  }
+  g.setIndex(index);
+  return g;
 }
 
 /** Kit renkleri doğrusal saklar; bu sahnenin gölgelendiricileri sRGB ile hesaplar. */
@@ -1791,6 +2058,19 @@ function unlinear(g: BufferGeometry) {
   }
 }
 
+/** Bina ortasının, ağaç ve direk dibinin yüksekliğinde durur. */
+const HOME = "(modelMatrix * vec4(aHome, 0.0, 1.0)).xy";
+const STEM = "(modelMatrix * instanceMatrix)[3].xy";
+/** Zemin derinlik tamponunda biraz geri itilir: üstündeki yol ve tekerlek ona gömülmez. */
+const LAND_DEEP = `
+varying vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0); vWorld = world.xyz;
+  vec4 eye = viewMatrix * world;
+  float far = length(eye.xyz);
+  eye.xyz *= 1.0 + min(0.45 + far * 0.006, 0.3 * far) / max(far, 0.5);
+  gl_Position = projectionMatrix * eye;
+}`;
 const TREE_SHADE_VERTEX = `
 uniform vec2 uShift, uCenter; uniform float uShadeReach; varying float vFade;
 void main() {
@@ -1811,7 +2091,7 @@ class Signs {
   readonly group = new Group();
   private static TONES = ["#a8231d", "#1b4f8c", "#14634a", "#e0a01c", "#23272b", "#f2efe6", "#6d2a6b", "#c4541b"];
   private boards: { mesh: Mesh<PlaneGeometry, ShaderMaterial>; paper: CanvasRenderingContext2D; map: CanvasTexture; key: string }[] = [];
-  private queue: { key: string; name: string; tone: number; x: number; y: number; nx: number; ny: number }[] = [];
+  private queue: { key: string; name: string; tone: number; x: number; y: number; nx: number; ny: number; home: [number, number] }[] = [];
   private shape = new PlaneGeometry(4.3, 0.68).rotateX(Math.PI / 2);
 
   constructor(share: Record<string, { value: unknown }>, room = 44) {
@@ -1822,8 +2102,10 @@ class Signs {
       map.generateMipmaps = true;
       map.minFilter = LinearMipmapLinearFilter;
       map.anisotropy = 4;
-      const mesh = new Mesh(this.shape, new ShaderMaterial({ vertexShader: S.SIGN_VERTEX, fragmentShader: S.SIGN_FRAGMENT, uniforms: { ...share, uMap: u(map) } }));
+      const mesh = new Mesh(this.shape, new ShaderMaterial({ vertexShader: "uniform vec2 uHome;" + onHills(S.SIGN_VERTEX, "uHome"), fragmentShader: S.SIGN_FRAGMENT, uniforms: { ...share, uMap: u(map), uHome: u(new Vector2()) } }));
       mesh.visible = false;
+      // Yüksekliği gölgelendirici verir; tepede kutusu yerde kalıp görüş dışı sayılmasın.
+      mesh.frustumCulled = false;
       this.group.add(mesh);
       this.boards.push({ mesh, paper: canvas.getContext("2d")!, map, key: "" });
     }
@@ -1836,7 +2118,7 @@ class Signs {
       if (x < cx - reach || x > cx + tile.size + reach || y > cy + reach || y < cy - tile.size - reach) continue;
       for (const s of tile.signs) {
         const d = Math.hypot(s.x + cx - x, s.y + cy - y);
-        if (d < reach) near.push({ ...s, x: s.x + cx, y: s.y + cy, d, key: `${s.name}/${Math.round(s.x + cx)}/${Math.round(s.y + cy)}` });
+        if (d < reach) near.push({ ...s, home: [s.home[0] + cx, s.home[1] + cy], x: s.x + cx, y: s.y + cy, d, key: `${s.name}/${Math.round(s.x + cx)}/${Math.round(s.y + cy)}` });
       }
     }
     near.sort((a, b) => a.d - b.d);
@@ -1867,6 +2149,7 @@ class Signs {
       map.needsUpdate = true;
       board.key = next.key;
       mesh.position.set(next.x + next.nx * 0.16, next.y + next.ny * 0.16, 3.02);
+      mesh.material.uniforms.uHome.value.set(...next.home);
       mesh.rotation.z = Math.atan2(next.nx, -next.ny);
       mesh.visible = true;
     }

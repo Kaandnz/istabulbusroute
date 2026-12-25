@@ -3731,6 +3731,20 @@ small {
   text-align: left;
   animation: where 0.8s cubic-bezier(0.2, 0.9, 0.25, 1) both;
 }
+/* Aramanın üstünde, ondan hafif duran ikinci düğme */
+.where.where-all {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 5.5vh + 76px);
+  left: 50%;
+  width: max-content;
+  height: 48px;
+  margin-left: 0;
+  transform: translateX(-50%);
+  padding: 0 20px 0 16px;
+  gap: 10px;
+  border-radius: 24px;
+  font-size: 18px;
+  animation-delay: 0.15s;
+}
 .where .icon {
   width: 24px;
   height: 24px;

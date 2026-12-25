@@ -69,7 +69,7 @@ export function Chooser(props: {
             {props.touch ? t("Solda direksiyon, sağda gaz ve fren.") : t("Oklar ya da WASD: sür. Boşluk: el freni. B: arkana bak. C: kamera. H: korna. R: yola dön.")}
           </p>
           <details className="drive-credits">
-            <summary>{t("Sesler gerçek araçlardan")}</summary>
+            <summary>{t("Kaynaklar")}</summary>
             <ul>
               {CREDITS.map((c) => (
                 <li key={c.page}>
@@ -81,7 +81,8 @@ export function Chooser(props: {
                   </small>
                 </li>
               ))}
-              <li className="note">{t("Kayıtlar kısaltıldı ve döngüye çevrildi.")}</li>
+              <li className="note">{t("Kayıtlar kısaltıldı ve döngüye çevrildi. Klasik sporun motoru ElevenLabs ile üretildi.")}</li>
+              <li className="note">{t("Yollar ve binalar: © OpenStreetMap katkıcıları. Yokuşlar: Terrain Tiles (Mapzen, AWS); SRTM ve GMTED2010 (USGS), ETOPO1 (NOAA), EU-DEM (Copernicus).")}</li>
             </ul>
           </details>
         </>

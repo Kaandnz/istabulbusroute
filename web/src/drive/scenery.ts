@@ -20,6 +20,7 @@ import {
 } from "three";
 import { raw } from "../alive/light";
 import { CHROME, GLASS, MATTE, PAINT, Shell, SIGN } from "./cars";
+import { hilly, onHills } from "./hills";
 import * as S from "./shaders";
 import type { Track } from "./track";
 import { Herd } from "./traffic";
@@ -42,7 +43,7 @@ export class Ribbon {
     g.setAttribute("position", new BufferAttribute(new Float32Array(n * 6), 3).setUsage(DynamicDrawUsage));
     g.setAttribute("aLine", new BufferAttribute(new Float32Array(n * 4), 2).setUsage(DynamicDrawUsage));
     g.setIndex(Array.from({ length: Ribbon.STEPS }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2]).flat());
-    this.mesh = new Mesh(g, new ShaderMaterial({ vertexShader: S.RIBBON_VERTEX, fragmentShader: S.RIBBON_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")), uFrom: u(0) }, transparent: true, depthWrite: false, side: DoubleSide }));
+    this.mesh = new Mesh(g, new ShaderMaterial({ vertexShader: onHills(S.RIBBON_VERTEX), fragmentShader: S.RIBBON_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")), uFrom: u(0) }, transparent: true, depthWrite: false, side: DoubleSide }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
     this.mesh.visible = false;
@@ -84,7 +85,10 @@ export class Ribbon {
   }
 }
 
-/** Varılacak yerin işareti: gökten iner, uzaktan da görünür, yaklaşınca yerdeki halkanın üstünde durur. */
+/** Varış işaretinin göründüğü uzaklık, metre. */
+const SEEN = 280;
+
+/** Varılacak yerin işareti: yaklaşınca yerdeki halkanın üstünde belirir. */
 export class Pin {
   readonly group = new Group();
   private body: Mesh<BufferGeometry, MeshBasicMaterial>;
@@ -125,9 +129,9 @@ export class Pin {
     shape.setAttribute("position", new BufferAttribute(new Float32Array(position), 3));
     shape.setAttribute("color", new BufferAttribute(new Float32Array(color), 3));
     shape.setIndex(index);
-    this.body = new Mesh(shape, new MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, side: DoubleSide }));
+    this.body = new Mesh(shape, hilly(new MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false, side: DoubleSide }), share));
     this.body.renderOrder = 40;
-    this.ring = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: S.RING_VERTEX, fragmentShader: S.RING_FRAGMENT, uniforms: { ...share, uTone: u(tone("#e0263a")) }, transparent: true, depthWrite: false }));
+    this.ring = new Mesh(new PlaneGeometry(2, 2), new ShaderMaterial({ vertexShader: onHills(S.RING_VERTEX), fragmentShader: S.RING_FRAGMENT, uniforms: { ...share, uTone: u(tone("#e0263a")) }, transparent: true, depthWrite: false }));
     this.ring.renderOrder = 6;
     this.group.add(this.body, this.ring);
     this.group.visible = false;
@@ -147,15 +151,17 @@ export class Pin {
     this.fall *= Math.exp(-dt * 3.4);
     const [dx, dy] = [this.at.x - eye.x, this.at.y - eye.y];
     const d = Math.hypot(dx, dy);
-    // Çok uzaktaki işaret ufka, aynı yöne çekilir; ekranda hep okunur boyda kalır.
-    const k = Math.min(1, 900 / Math.max(d, 1));
-    const size = Math.max(1.3, d * k * 0.02);
-    this.body.position.set(eye.x + dx * k, eye.y + dy * k, 1.6 + d * k * 0.035 + this.fall * 60 + Math.sin(time * 2.2) * 0.12 * size);
+    // Uzaktayken yolu yerdeki oklar ve haritacık anlatır; işaret ancak varırken, durduğu yerde belirir.
+    const near = Math.min(1, Math.max(0, (SEEN - d) / 60));
+    this.body.visible = near > 0;
+    this.body.material.opacity = near;
+    const size = Math.max(1, d * 0.013);
+    this.body.position.set(this.at.x, this.at.y, 0.9 + Math.sin(time * 2.2) * 0.1 + this.fall * 60);
     this.body.scale.setScalar(size);
     this.body.rotation.z = Math.atan2(-dy, -dx);
     // Yakında binanın ardında kalır, uzakta üstünden görünür.
     this.body.material.depthTest = d < 70;
-    this.ring.visible = d < 400;
+    this.ring.visible = d < SEEN;
     this.ring.position.set(this.at.x, this.at.y, 0.07);
     this.ring.scale.setScalar(5.5);
   }
@@ -225,11 +231,11 @@ export class Halts {
     this.people = new Herd(person(), thing, 150);
     this.beam = new Mesh(
       new CylinderGeometry(1, 1, 1, 24, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5),
-      new ShaderMaterial({ vertexShader: S.BEAM_VERTEX, fragmentShader: S.BEAM_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")) }, transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending }),
+      new ShaderMaterial({ vertexShader: onHills(S.BEAM_VERTEX), fragmentShader: S.BEAM_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")) }, transparent: true, depthWrite: false, side: DoubleSide, blending: AdditiveBlending }),
     );
     this.beam.frustumCulled = false;
     this.beam.renderOrder = 12;
-    this.pad = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ vertexShader: S.PAD_VERTEX, fragmentShader: S.PAD_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")), uSize: u([16, 3]) }, transparent: true, depthWrite: false, side: DoubleSide }));
+    this.pad = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({ vertexShader: onHills(S.PAD_VERTEX), fragmentShader: S.PAD_FRAGMENT, uniforms: { ...share, uTone: u(tone("#ffc20e")), uSize: u([16, 3]) }, transparent: true, depthWrite: false, side: DoubleSide }));
     this.pad.renderOrder = 6;
     this.beam.visible = this.pad.visible = false;
     this.group.add(this.people.mesh, this.beam, this.pad);
@@ -248,7 +254,7 @@ export class Halts {
       node.add(new Mesh(this.shape(info, color), this.thing));
       const map = board(info.name.toLocaleUpperCase("tr"), color, ink);
       this.textures.push(map);
-      const sign = new ShaderMaterial({ vertexShader: S.SIGN_VERTEX, fragmentShader: S.SIGN_FRAGMENT, uniforms: { ...this.share, uMap: u(map) } });
+      const sign = new ShaderMaterial({ vertexShader: onHills(S.SIGN_VERTEX), fragmentShader: S.SIGN_FRAGMENT, uniforms: { ...this.share, uMap: u(map) } });
       // İki yüzü de düz okunur.
       const put = (x: number, y: number, z: number, w: number, h: number, turn: number) => {
         for (const back of [0, Math.PI]) {
@@ -410,7 +416,7 @@ export class Tunnel {
     ink: string,
     private end: number,
   ) {
-    this.material = new ShaderMaterial({ vertexShader: S.TUNNEL_VERTEX, fragmentShader: S.TUNNEL_FRAGMENT, uniforms: { ...share, uTone: u(tone(color)) }, side: DoubleSide });
+    this.material = new ShaderMaterial({ vertexShader: onHills(S.TUNNEL_VERTEX), fragmentShader: S.TUNNEL_FRAGMENT, uniforms: { ...share, uTone: u(tone(color)) }, side: DoubleSide });
     for (const st of stations) {
       if (level(st.at) > -6) continue;
       const map = board(st.name.toLocaleUpperCase("tr"), color, ink, 640, 96);
@@ -418,7 +424,7 @@ export class Tunnel {
       const a = track.heading(st.at);
       for (const k of [-0.46, -0.16, 0.16, 0.46])
         for (const e of [1, -1]) {
-          const mesh = new Mesh(new PlaneGeometry(7, 1.05).rotateX(Math.PI / 2), new ShaderMaterial({ vertexShader: S.SIGN_VERTEX, fragmentShader: S.TUNNEL_SIGN_FRAGMENT, uniforms: { ...share, uMap: u(map) }, side: DoubleSide }));
+          const mesh = new Mesh(new PlaneGeometry(7, 1.05).rotateX(Math.PI / 2), new ShaderMaterial({ vertexShader: onHills(S.SIGN_VERTEX), fragmentShader: S.TUNNEL_SIGN_FRAGMENT, uniforms: { ...share, uMap: u(map) }, side: DoubleSide }));
           const [lx, ly] = [long * k, e * 5.93];
           mesh.position.set(p.x + Math.cos(a) * lx - Math.sin(a) * ly, p.y + Math.sin(a) * lx + Math.cos(a) * ly, level(st.at) + 3.15);
           mesh.rotation.z = a + (e > 0 ? 0 : Math.PI);
@@ -592,7 +598,7 @@ export class Wake {
     g.setAttribute("position", new BufferAttribute(new Float32Array(n * 6), 3).setUsage(DynamicDrawUsage));
     g.setAttribute("aFoam", new BufferAttribute(new Float32Array(n * 6), 3).setUsage(DynamicDrawUsage));
     g.setIndex(Array.from({ length: n - 1 }, (_, i) => [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2]).flat());
-    this.mesh = new Mesh(g, new ShaderMaterial({ vertexShader: S.WAKE_VERTEX, fragmentShader: S.WAKE_FRAGMENT, uniforms: { ...share }, transparent: true, depthWrite: false, side: DoubleSide }));
+    this.mesh = new Mesh(g, new ShaderMaterial({ vertexShader: onHills(S.WAKE_VERTEX), fragmentShader: S.WAKE_FRAGMENT, uniforms: { ...share }, transparent: true, depthWrite: false, side: DoubleSide }));
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
   }

@@ -4,6 +4,7 @@ import { streetCat } from "../alive/cat";
 import type { Kit } from "../alive/kit";
 import { CHROME, MATTE, Shell } from "./cars";
 import { PROP } from "./ground";
+import { hilly, onHills } from "./hills";
 import * as S from "./shaders";
 import { signal } from "./signals";
 import type { Terrain } from "./terrain";
@@ -117,6 +118,8 @@ interface Item {
   key: number;
   x: number;
   y: number;
+  /** Bastığı kaldırımın yüksekliği. */
+  z: number;
   a: number;
   kind: number;
   mesh: InstancedMesh;
@@ -162,8 +165,8 @@ export class Street {
     const face = new PlaneGeometry(0.66, 0.66).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0.06, 0, 0);
     this.cells = new InstancedBufferAttribute(new Float32Array(ROOM * 2), 1);
     face.setAttribute("aCell", this.cells);
-    this.plates = crowd(face, new ShaderMaterial({ vertexShader: S.PLATE_VERTEX, fragmentShader: S.PLATE_FRAGMENT, uniforms: { ...share, uMap: { value: atlas() }, uCells: { value: CELLS.length } } }), ROOM * 2) as InstancedMesh<BufferGeometry, ShaderMaterial>;
-    this.glow = crowd(new CircleGeometry(0.1, 14).rotateY(Math.PI / 2).translate(0.165, 0, 0), new MeshBasicMaterial({ fog: false }), ROOM) as InstancedMesh<BufferGeometry, MeshBasicMaterial>;
+    this.plates = crowd(face, new ShaderMaterial({ vertexShader: onHills(S.PLATE_VERTEX, "(modelMatrix * instanceMatrix)[3].xy"), fragmentShader: S.PLATE_FRAGMENT, uniforms: { ...share, uMap: { value: atlas() }, uCells: { value: CELLS.length } } }), ROOM * 2) as InstancedMesh<BufferGeometry, ShaderMaterial>;
+    this.glow = crowd(new CircleGeometry(0.1, 14).rotateY(Math.PI / 2).translate(0.165, 0, 0), hilly(new MeshBasicMaterial({ fog: false }), share), ROOM) as InstancedMesh<BufferGeometry, MeshBasicMaterial>;
   }
 
   /** Yakındaki eşyayı dizer. `covers`: durak kurulan yer boş kalır. */
@@ -188,7 +191,7 @@ export class Street {
       const key = Math.round(px * 4) * 1e6 + Math.round(py * 4);
       const mesh = kind === PROP.cat ? this.cats[Math.abs(key) % this.cats.length] : this.meshes.get(kind);
       if (!mesh || mesh.count >= mesh.instanceMatrix.count) continue;
-      const item: Item = { key, x: px, y: py, a, kind, mesh, at: mesh.count++, plate: -1 };
+      const item: Item = { key, x: px, y: py, z: terrain.kerb(px, py), a, kind, mesh, at: mesh.count++, plate: -1 };
       if (PLATES[kind] && this.plates.count < this.cells.count) {
         item.plate = this.plates.count++;
         this.cells.setX(item.plate, PLATES[kind][0]);
@@ -210,7 +213,7 @@ export class Street {
   private one = new Vector3(1, 1, 1);
   private pose(item: Item) {
     const f = this.fallen.get(item.key);
-    let [x, y, z] = [item.x, item.y, 0.02];
+    let [x, y, z] = [item.x, item.y, item.z + 0.01];
     this.turn.setFromAxisAngle(this.axis.set(0, 0, 1), item.a);
     if (f && item.kind === PROP.cat) {
       // Kaçan kedi zıplaya zıplaya gider, sonra yine oturur.
@@ -285,7 +288,7 @@ export class Street {
       const state = states[Math.abs(Math.cos(item.a)) > 0.707 ? 0 : 1];
       if (state === "off" || this.fallen.has(item.key)) continue;
       const [tone, z] = LAMPS[state];
-      this.m.makeRotationZ(item.a).setPosition(item.x, item.y, z);
+      this.m.makeRotationZ(item.a).setPosition(item.x, item.y, item.z + z);
       this.glow.setMatrixAt(this.glow.count, this.m);
       this.glow.setColorAt(this.glow.count++, this.color.set(tone));
     }

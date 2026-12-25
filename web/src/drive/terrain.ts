@@ -1,5 +1,6 @@
 /** İnen karoların üstünde "burada ne var" soruları: yol, duvar, su, sokak adı. */
 import { DECKS, lift } from "./decks.ts";
+import { kerbAt } from "./edges.ts";
 import { foot, type GroundTile, type Line, WET } from "./ground.ts";
 import { look } from "./grid.ts";
 
@@ -119,22 +120,62 @@ export class Terrain {
   }
 
   /** Köprü üstündeki yolun yüksekliği; yoldaki pay `ground.ts`teki çizimle aynı. */
-  deck(info: Line, x: number, y: number): number {
+  deck({ info, segment, t }: { info: Line; segment: number; t: number }, x: number, y: number): number {
+    if (info.rise) {
+      const i = segment - info.first;
+      return info.rise[i] + (info.rise[i + 1] - info.rise[i]) * t + 0.02;
+    }
     if (info.deck < 0) return 0;
     const z = lift(DECKS[info.deck], x + this.base[0], y + this.base[1]);
     return z > 0.03 ? z + 0.34 : 0;
   }
 
-  floor(x: number, y: number, z: number): { z: number; paved: boolean; bridge: boolean } {
+  /** Kaldırımın ya da refüjün yoldan yüksekliği; yolda 0. */
+  kerb(x: number, y: number): number {
+    let z = 0;
+    for (const [{ tile }, u, v] of this.near(x, y, 0)) if (tile.edges) z = Math.max(z, kerbAt(tile.edges.kerbs, u, v));
+    return z;
+  }
+
+  floor(x: number, y: number, z: number): { z: number; paved: boolean; bridge: boolean; rough?: number } {
     let [high, paved] = [0, false];
+    let pit: number | null = null;
+    // En yakın yolun yüzeyi sayılır; kavşakta geniş yol asfaltsa titreme biter.
+    let [rough, rank] = [0, -1];
     for (const s of this.roads(x, y, 1.2)) {
-      const h = this.deck(s.info, x, y);
+      if (s.info.rise && this.past(s, x, y) > 0.4) continue;
+      const h = this.deck(s, x, y);
+      if (h < -0.03) {
+        // Açık alt geçitte yer yoktur, yola inilir; tünelin üstündeki araba ise yerde kalır.
+        if (s.d < s.info.half + 0.3 && (!s.info.roof || z < h + 2.6)) pit = pit === null || Math.abs(h - z) < Math.abs(pit - z) ? h : pit;
+        continue;
+      }
       if (h <= z + 1.6) {
         high = Math.max(high, h);
         paved ||= h > z - 1.6;
+        if (s.d < s.info.half && s.info.rank > rank) [rough, rank] = [s.info.stone ? 1 : 0, s.info.rank];
       }
     }
-    return { z: high, paved, bridge: high > 1.2 };
+    if (pit !== null && high < 0.03 && z < 1.6) return { z: pit, paved: true, bridge: false };
+    // Yerdeyse kaldırımın yüksekliği: bordür 25 santimde tırmanılır.
+    const step = high < 0.03 && z < 1.6 ? this.kerb(x, y) : 0;
+    return { z: Math.max(high, step), paved: paved || step > 0.05, bridge: high > 1.2, rough: step > 0.05 ? 0.35 : rough };
+  }
+
+  /** Nokta yolun ucunun ne kadar ötesinde, metre; oranın yüksekliği devamındaki yolundur. */
+  private past({ tile, segment, t }: Spot, x: number, y: number): number {
+    if (t > 0 && t < 1) return 0;
+    const i = segment * 4;
+    const s = tile.segments;
+    const [dx, dy] = [s[i + 2] - s[i], s[i + 3] - s[i + 1]];
+    const k = t ? i + 2 : i;
+    return (((x - tile.corner[0] - s[k]) * dx + (y - tile.corner[1] - s[k + 1]) * dy) / (Math.hypot(dx, dy) || 1)) * (t ? 1 : -1);
+  }
+
+  /** Tünelin içi mi; `z` aracın ya da kameranın yüksekliği. */
+  roofed(x: number, y: number, z: number): boolean {
+    if (z > -0.8) return false;
+    return this.roads(x, y, 1).some((s) => s.info.roof && this.deck(s, x, y) < -1.5);
   }
 
   /** Burası kara mı; karosu inmemiş yer sayılmaz. */
@@ -154,8 +195,8 @@ export class Terrain {
 
   hits(x: number, y: number, z: number, r: number, hit: (nx: number, ny: number, deep: number) => void) {
     // Köprüde korkuluk: yolların toplamının dışına çıkılmaz.
-    if (z > 1.2) {
-      const [on] = this.roads(x, y, 12).filter((s) => Math.abs(this.deck(s.info, x, y) - z) < 3).sort((a, b) => a.d - a.info.half - (b.d - b.info.half));
+    if (z > 1.2 || z < -0.5) {
+      const [on] = this.roads(x, y, 12).filter((s) => Math.abs(this.deck(s, x, y) - z) < 2.4).sort((a, b) => a.d - a.info.half - (b.d - b.info.half));
       if (!on) return;
       const over = on.d + r - on.info.half - 0.15;
       if (over <= 0) return;
@@ -166,8 +207,8 @@ export class Terrain {
     }
     // Rampanın toprak dolgusu yandan geçit vermez; yolun kendisinden girilince araba zaten üstündedir.
     for (const s of this.roads(x, y, r + 0.35)) {
-      const h = this.deck(s.info, x, y);
-      if (h < z + 1.6 || h > 7.3) continue;
+      const h = this.deck(s, x, y);
+      if (h < z + 1.6 || h > (s.info.rise ? 2.8 : 7.3)) continue;
       const p = this.point(s);
       const d = Math.max(s.d, 0.05);
       hit((x - p.x) / d, (y - p.y) / d, Math.min(0.8, s.info.half + 0.35 + r - s.d));
@@ -190,7 +231,14 @@ export class Terrain {
     };
     for (const [{ tile }, u, v] of this.near(x, y, 60)) {
       look(tile.wallGrid, u, v, (i) => wall(tile.walls, i, u, v));
-      const { posts } = tile;
+      const { posts, edges } = tile;
+      if (edges)
+        look(edges.railGrid, u, v, (i) => {
+          const [d, t] = foot(edges.rails, i, u, v);
+          if (d >= r + 0.14 || d < 0.01) return;
+          const at = (k: number) => edges.rails[i * 4 + k] + (edges.rails[i * 4 + 2 + k] - edges.rails[i * 4 + k]) * t;
+          hit((u - at(0)) / d, (v - at(1)) / d, r + 0.14 - d);
+        });
       look(tile.postGrid, u, v, (i) => {
         const [d, t] = foot(posts, i, u, v);
         const car = posts[i * 4] !== posts[i * 4 + 2] || posts[i * 4 + 1] !== posts[i * 4 + 3];

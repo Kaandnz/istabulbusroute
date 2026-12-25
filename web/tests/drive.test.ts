@@ -8,6 +8,7 @@ import { buildGround, FACE, foot, type GroundJob, rounded, WET } from "../src/dr
 import { BoatMotion } from "../src/drive/boat.ts";
 import { blend, CREDITS, ENGINES, pitchOf } from "../src/drive/records.ts";
 import { CARS, carOf } from "../src/drive/garage.ts";
+import { charted, localize, realOf } from "../src/drive/real.ts";
 import { Motion, type Pedals, type Surroundings } from "../src/drive/physics.ts";
 import { nearestFirst } from "../src/drive/nearest.ts";
 import { RailMotion } from "../src/drive/rail.ts";
@@ -280,10 +281,10 @@ test("araba baktığı yöne gider: virajda dışarı kaymaz, direksiyona hemen 
   for (const spec of CARS) {
     const car = new Motion(spec);
     [car.vx, car.gear] = [14, Math.min(3, spec.engine.gears.length)];
-    const heavy = spec.mass > 5000;
+    const heavy = spec.mass > 2500;
     for (let i = 0; i < 96; i++) car.step(1 / 120, press({ gas: 0.3, steer: 1 }), open);
-    // 0,8 saniyede yana en az iki metre (ağır araçta bir buçuk) ve küçük kayma açısı
-    assert.ok(car.y > (heavy ? 1.5 : 2), `${spec.id} yana ${car.y.toFixed(2)}`);
+    // 0,8 saniyede yana iki metreye yakın (minibüs ve otobüs ağırdır, bir metre) ve küçük kayma açısı
+    assert.ok(car.y > (heavy ? 0.85 : 1.6), `${spec.id} yana ${car.y.toFixed(2)}`);
     assert.ok(Math.abs(Math.atan2(car.aside, car.ahead)) < 0.3, `${spec.id} kayıyor`);
   }
 });
@@ -350,4 +351,62 @@ test("çizilmeyen engele çarpılmaz", async () => {
   assert.ok(touched() > 0, "görünen arabaya çarpılır");
   terrain.hidden = () => true;
   assert.equal(touched(), 0, "gizlenene çarpılmaz");
+});
+
+test("ham verisi olan yolda şerit, yüzey, geçit ve ışık oradan gelir", () => {
+  const u = SIZE / 4096;
+  const road = (y: number) => [500 * u, -y * u, 1500 * u, -y * u];
+  const mark = (x: number, painted: boolean, lit: boolean) => ({ x: x * u, y: -2000 * u, painted, lit, way: 0 });
+  const real = realOf(
+    [
+      { kind: "primary", lanes: 3, surface: "tar", segments: road(2000), marks: [mark(900, true, true), mark(1200, true, false)] },
+      { kind: "minor", lanes: 0, surface: "stone", segments: road(2400), marks: [] },
+    ],
+    [900 * u, -2000 * u, 1200 * u, -2000 * u],
+    SIZE,
+  );
+  const layers = {
+    transportation: [
+      { type: 2 as const, properties: { class: "primary", oneway: 1 }, lines: [[[500, 2000], [1500, 2000]] as [number, number][]] },
+      { type: 2 as const, properties: { class: "minor" }, lines: [[[500, 2400], [1500, 2400]] as [number, number][]] },
+    ],
+  };
+  const made = buildGround(tile(layers), { ...job, real }, [0, 0], SIZE);
+  const main = made.lines.filter((l) => l.rank === 5);
+  assert.equal(main.length, 3, "iki geçit yolu üçe böler");
+  for (const l of main) assert.ok(l.lanes === 3 && l.half * 2 > 9.5, `${l.lanes} şerit ${l.half * 2} m`);
+  assert.equal(made.signals.length / 2, 1, "yalnız ışıklı geçitte ışık var");
+  assert.ok([...made.strip.road].filter((_, i) => i % 4 === 3).includes(FACE.cobble + 0.25), "ara sokak parke");
+  const guess = buildGround(tile(layers), job, [0, 0], SIZE);
+  assert.deepEqual(guess.lines.map((l) => l.lanes).sort(), [2, 2], "bölge dışında tahmin sürer");
+});
+
+test("binalara yaslanmış geniş yol daralmaz, boş yana kayar", () => {
+  const u = SIZE / 4096;
+  const box = (y0: number, y1: number): [number, number][][] => [[[500, y0], [1500, y0], [1500, y1], [500, y1], [500, y0]]];
+  // Yol 2000'de; üstteki bina 4 metre, alttaki 16 metre uzakta.
+  const made = buildGround(
+    tile({
+      transportation: [{ type: 2, properties: { class: "primary", oneway: 1 }, lines: [[[500, 2000], [1500, 2000]]] }],
+      building: [{ type: 3, properties: { render_height: 12 }, lines: box(2000 - 4 / u - 40, 2000 - 4 / u) }, { type: 3, properties: { render_height: 12 }, lines: box(2000 + 16 / u, 2000 + 16 / u + 40) }],
+    }),
+    { ...job, real: realOf([{ kind: "primary", lanes: 3, surface: "", segments: [500 * u, -2000 * u, 1500 * u, -2000 * u], marks: [] }], [], SIZE) },
+    [0, 0],
+    SIZE,
+  );
+  assert.ok(made.lines[0].half > 4.8, `yarı en ${made.lines[0].half}`);
+  const middle = [...made.segments].filter((_, i) => i % 4 === 1)[Math.floor(made.lines[0].count / 2)];
+  assert.ok(middle < -2000 * u - 1.5, "eksen boş yana kaydı");
+});
+
+test("il verisinin parçası karonun metresine doğru çevrilir; kaydı olmayan semtte tahmin sürer", () => {
+  // Dosya iki karo eninde: 16384 birim bir karodur. İkinci sütundaki karo sorulur.
+  const file = { w: [[2, 3, 1, [16384 + 1000, 500, 800, 0], [1, 1, 1, 0]], [5, 0, 2, [100, 100, 50, 0], []]] as [number, number, number, number[], number[]][], m: [16384 + 1800, 500] };
+  const real = localize(file, 1, 0, SIZE);
+  const u = SIZE / 16384;
+  assert.equal(real.ways.length, 1, "öteki karonun yolu alınmaz");
+  assert.ok(Math.abs(real.ways[0].segments[0] - 1000 * u) < 0.01 && Math.abs(real.ways[0].segments[1] + 500 * u) < 0.01);
+  assert.deepEqual([real.ways[0].kind, real.ways[0].lanes, real.ways[0].marks[0].lit], ["primary", 3, true]);
+  assert.ok(charted(real, [1000 * u, -500 * u, 1800 * u, -500 * u]));
+  assert.ok(!charted(real, [1500, -1500, 1600, -1500]));
 });

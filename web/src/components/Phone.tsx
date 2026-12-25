@@ -52,6 +52,19 @@ export function ClockPill({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** Manzara ile bütün hatların tepeden görünüşü arasında geçer. */
+export function Overview({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  useLang();
+  return (
+    <div className="clock-pill overview">
+      <button type="button" aria-pressed={on} onClick={() => onChange(!on)}>
+        <Icon name={on ? "explore" : "lines"} />
+        {t(on ? "Manzaraya dön" : "Tüm ulaşımları gör")}
+      </button>
+    </div>
+  );
+}
+
 const Switch = ({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) => (
   <button type="button" className="switch" role="switch" aria-checked={on} onClick={() => onChange(!on)}>
     <span>{label}</span>

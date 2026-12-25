@@ -71,6 +71,8 @@ export class CarSound {
   /** Elektrik motoru ve tren invertörü. */
   private whine: { tones: OscillatorNode[]; parts: GainNode[]; gain: GainNode } | null = null;
   private awake = 0;
+  /** Son vites değişiminin anı. */
+  private changed = -9;
   private gear = 0;
   private fed = 0;
   private stopped = true;
@@ -287,9 +289,10 @@ export class CarSound {
       // Gazdayken egzoz açılır, gaz kesilince boğulur.
       this.motor.filter.frequency.setTargetAtTime(voice.dull * (1 + turn * 1.6) + push * (this.id === "vapur" ? 240 : 6500), at, push > 0.4 ? 0.05 : 0.12);
       this.motor.gain.gain.setTargetAtTime(lit ? voice.loud * (0.42 + push * 0.42 + turn * 0.22) : 0, at, lit && at < this.awake + 0.5 ? 0.16 : 0.06);
-      // Vites değişince ince bir "tık"; gaz kesilince Şahin'in egzozu patlar.
-      if (h.gear > 0 && this.gear > 0 && h.gear !== this.gear ) this.puff(at, 0.05, 0.05, 1500, 700);
-      if (voice.pops && lit) {
+      // Vites değişince motor susmaz: devri tek hamlede yeni vitese kayar, üstüne başka ses binmez.
+      if (h.gear > 0 && this.gear > 0 && h.gear !== this.gear) this.changed = at;
+      // Gaz kesilince eski V8'in ve Şahin'in egzozu patlar; vites geçişinde patlamaz.
+      if (voice.pops && lit && at - this.changed > 0.9) {
         const lifted = this.fed > 0.6 && h.load < 0.25;
         if (lifted && turn > 0.5) for (let i = 0; i < 1 + voice.pops; i++) if (Math.random() < 0.5) this.burst(at + 0.05 + i * (0.05 + Math.random() * 0.09), 0.35 + Math.random() * 0.5);
         if (h.load < 0.15 && turn > 0.55 && Math.random() < voice.pops / 60) this.burst(at, 0.25 + Math.random() * 0.35);
@@ -359,6 +362,13 @@ export class CarSound {
     const at = this.audio.currentTime;
     this.puff(at, 0.32, Math.min(1, 0.15 + hard * 0.07), 900 + hard * 60, 90, "lowpass");
     if (hard > 5) for (let i = 0; i < 4; i++) this.puff(at + 0.05 + Math.random() * 0.25, 0.06, 0.12, 5200, 3000, "highpass");
+  }
+
+  /** Saç duvara sürterken; kısa kısa çağrılır. */
+  scrape(speed: number) {
+    const at = this.audio.currentTime;
+    const k = Math.min(1, speed / 14);
+    this.puff(at, 0.14, 0.06 + k * 0.14, 1500 + k * 1900 + Math.random() * 500, 900 + Math.random() * 400);
   }
 
   horn() {

@@ -25,7 +25,7 @@ import { LinePanel, LineSkeleton, mainPattern } from "./components/LinePanel";
 import { Mascot } from "./components/Mascot";
 import { PlacePanel } from "./components/PlacePanel";
 import { describe, type End } from "./components/PlaceField";
-import { ClockPill, Layers, Tabs } from "./components/Phone";
+import { ClockPill, Layers, Overview, Tabs } from "./components/Phone";
 import { PlanPanel } from "./components/PlanPanel";
 import { ReachPanel } from "./components/ReachPanel";
 import { Drawer, Grip, type SheetView, useSheet } from "./components/Sheet";
@@ -49,7 +49,7 @@ import { colorOf, groupOfLine, labelOf, lineOf } from "./lines";
 import { startLive, useLive } from "./live";
 import { headTo, me, useMe } from "./me";
 import { meetField, reachField } from "./map/reach";
-import { useModes } from "./modes";
+import { modes, useModes } from "./modes";
 import { type Prefer, settings, useSettings } from "./settings";
 import { isVenue, loadVenue } from "./venues";
 import { legsOf } from "./track";
@@ -278,6 +278,7 @@ export function App() {
       document.documentElement.dataset.light = k >= 0.5 ? "day" : "night";
       document.querySelector("meta[name=theme-color]")?.setAttribute("content", k >= 0.5 ? "#cfdfe4" : "#0d151a");
     });
+    if (import.meta.env.DEV) Object.assign(window, { __harita: controller });
     setMap(controller);
     const { plan } = opening;
     if (plan.kind === "none") lift(500);
@@ -401,6 +402,13 @@ export function App() {
 
   // Araçtayken ve turda paneller çekilir, harita bütün ekranı alır.
   const intro = useOpening();
+  /** Bütün hatlara tepeden bakılıyor mu. */
+  const [aerial, setAerial] = useState(false);
+  const survey = (on: boolean) => {
+    setAerial(on);
+    if (on) modes.all();
+    map?.overview(on);
+  };
   const cinema = (trip !== null && trip.stage !== "arrived") || touring !== null || going !== null;
   useEffect(() => {
     document.documentElement.dataset.cinema = String(cinema);
@@ -561,6 +569,11 @@ export function App() {
       <div ref={host} className="map" />
       {intro === "duruldu" && (
         <Where
+          onAll={() => {
+            survey(true);
+            opening.set("bitti");
+            map?.endOpening();
+          }}
           onOpen={() => {
             opening.set("bitti");
             map?.endOpening();
@@ -713,7 +726,10 @@ export function App() {
         </footer>
       )}
       {phone ? (
-        <ClockPill onOpen={() => setTiming(true)} />
+        <>
+          <ClockPill onOpen={() => setTiming(true)} />
+          {!inside && !driving && (route.view === "home" || (route.view === "plan" && sheetView === "idle")) && <Overview on={aerial} onChange={survey} />}
+        </>
       ) : (
         <TimeDock net={net} onVideo={() => setFilming(true)} />
       )}

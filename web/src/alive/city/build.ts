@@ -210,8 +210,20 @@ export function* houses(tile: VectorTile, job: Pick<TileJob, "cleared">, corner:
   }
 }
 
+/** Semte özgü bina; verilmezse harita gibi tahmin edilir. */
+export interface Look {
+  height: number;
+  wall: number[];
+  roof: number[];
+  pitched: boolean;
+  /** Duvarın cephe türü. */
+  face: (p: P, q: P) => number;
+  /** Damın üstüne eklenenler. */
+  finish?: (mesh: Mesh, ring: P[], h: number) => void;
+}
+
 /** Binayı duvarı, çatısı ve dibindeki gölgeyle kurar. @returns tabanı ve tepesi, metre */
-export function raise(plot: Plot, house: House, corner: P, size: number): [base: number, top: number] {
+export function raise(plot: Plot, house: House, corner: P, size: number, look?: Look): [base: number, top: number] {
   const { mesh, skirt, skirtIndex } = plot;
   const { rings, properties, center: [cx, cy], area: a } = house;
   const outer = rings[0];
@@ -226,15 +238,14 @@ export function raise(plot: Plot, house: House, corner: P, size: number): [base:
   const around = outer.reduce((sum, p, i) => sum + Math.hypot(p[0] - outer[(i + 1) % outer.length][0], p[1] - outer[(i + 1) % outer.length][1]), 0);
   const pier = known <= 5.01 && around > 260 && (12.57 * a) / around ** 2 < 0.075;
   const guess = pier ? 2.4 : a < 45 ? 3.6 : a < 500 ? 8.5 + seed * 9.5 : a < 2200 ? 9 + seed * 9 : 7.5 + seed * 6;
-  const h = known > 5.01 ? known : cut && !pier ? 11 : guess;
-  const base = known > 5.01 ? Number(properties.render_min_height ?? 0) : 0;
-  const wall = pier ? [196, 190, 178] : WALLS[Math.floor(hash(ky, kx) * WALLS.length)];
-  const face = pier ? 3 : 0;
-  const pitched = !pier && h < 21 && a < 650 && a > 28 && rings.length === 1;
+  const h = look ? look.height : known > 5.01 ? known : cut && !pier ? 11 : guess;
+  const base = known > 5.01 && !look?.finish ? Number(properties.render_min_height ?? 0) : 0;
+  const wall = look?.wall ?? (pier ? [196, 190, 178] : WALLS[Math.floor(hash(ky, kx) * WALLS.length)]);
+  const pitched = look ? look.pitched && rings.length === 1 : !pier && h < 21 && a < 650 && a > 28 && rings.length === 1;
   // Kiremitler mahalle mahalle değişir ama her yerde biraz karışıktır.
   const quarter = hash(Math.round((cx + corner[0]) / 210), Math.round((cy + corner[1]) / 210));
   const batch = TILES[Math.floor((hash(ky + 3, kx - 5) < 0.62 ? quarter : seed) * TILES.length)];
-  const roofColor = pier ? [198, 190, 174] : pitched ? batch[Math.floor(hash(kx - 9, ky + 4) * batch.length)] : FLATS[Math.floor(seed * FLATS.length)];
+  const roofColor = look?.roof ?? (pier ? [198, 190, 174] : pitched ? batch[Math.floor(hash(kx - 9, ky + 4) * batch.length)] : FLATS[Math.floor(seed * FLATS.length)]);
   if (!pier && !cut) shade(skirt, skirtIndex, outer, Math.min(6.5, 2.2 + h * 0.2));
 
   // Katlar da duvara tam sığar: çatının altında yarım pencere kalmaz.
@@ -252,6 +263,7 @@ export function raise(plot: Plot, house: House, corner: P, size: number): [base:
         const n: [number, number, number] = [dy / l, -dx / l, 0];
         // Pencereler duvara tam sığsın diye boy, üç metrenin katına yuvarlanır.
         const bays = Math.max(1, Math.round(l / 3)) * 3;
+        const face = look ? look.face(p, q) : pier ? 3 : 0;
         const k = mesh.vertex(p[0], p[1], base, n, face, along, base, wall, seed);
         mesh.vertex(q[0], q[1], base, n, face, along + bays, base, wall, seed);
         mesh.vertex(q[0], q[1], h, n, face, along + bays, eaves, wall, seed);
@@ -278,8 +290,9 @@ export function raise(plot: Plot, house: House, corner: P, size: number): [base:
       const up = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0;
       mesh.index.push(first + tris[i], first + tris[i + (up ? 1 : 2)], first + tris[i + (up ? 2 : 1)]);
     }
-    if (a > 130 && !pitched && !pier && inside([cx, cy], rings)) rooftop(mesh, cx, cy, h, a, outer, seed);
+    if (a > 130 && !pitched && !pier && !look?.finish && inside([cx, cy], rings)) rooftop(mesh, cx, cy, h, a, outer, seed);
   }
+  look?.finish?.(mesh, outer, h);
   return [base, h];
 }
 

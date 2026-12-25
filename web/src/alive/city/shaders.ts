@@ -57,7 +57,15 @@ void main() {
   float dim = max(uNight, uGloom * 0.8);
   vec3 glow = vec3(0.0); float bright = 0.0;
 
-  if (vKind < 0.5) {
+#ifdef DRIVE
+  // Semt mimarisi: 4 apartman, 5 altı dükkân, 6 cami
+  float fresh = step(3.5, vKind) * step(vKind, 5.5);
+  // Eski şehir: 7 ev, 8 altı dükkân
+  float old = step(6.5, vKind) * step(vKind, 8.5);
+#else
+  const float fresh = 0.0, old = 0.0;
+#endif
+  if (vKind < 0.5 || fresh > 0.5 || old > 0.5) {
     // Cephe: üç metrelik gözler ve katlar
     vec2 cell = vec2(vUv.x / 3.0, (vUv.y - 0.4) / 3.05);
     vec2 id = floor(cell), f = fract(cell);
@@ -65,6 +73,14 @@ void main() {
     float detail = 1.0 - smoothstep(0.28, 0.75, max(w.x, w.y));
     float tall = 0.24 + step(0.55, fract(seed * 7.0)) * 0.08;
     vec2 lo = vec2(0.24, tall), hi = vec2(0.76, 0.82);
+    float column = hash21(vec2(id.x, floor(seed * 173.0)));
+    if (fresh > 0.5) {
+      // Her sütunun penceresi bütün katlarda aynıdır: salon geniş, banyo dar ve yüksekte.
+      lo = column < 0.16 ? vec2(0.38, 0.5) : column < 0.6 ? vec2(0.2, 0.31) : vec2(0.27, 0.31);
+      hi = vec2(1.0 - lo.x, 0.74);
+    }
+    // Eski evin penceresi dar ve boyludur.
+    if (old > 0.5) { lo = vec2(0.29, 0.2); hi = vec2(0.71, 0.8); }
     vec2 soft = max(w, vec2(0.004));
     vec2 pane = smoothstep(lo - soft, lo + soft, f) * (1.0 - smoothstep(hi - soft, hi + soft, f));
     float window = pane.x * pane.y * step(0.0, id.y);
@@ -74,12 +90,44 @@ void main() {
     float frame = max(0.0, rim.x * rim.y - window);
     float band = (1.0 - smoothstep(0.03, 0.03 + w.y * 1.5, f.y)) * step(0.5, id.y);
     // Bazı gözlerde balkon
-    float balcony = step(0.72, hash21(vec2(id.x, floor(seed * 91.0)))) * step(0.5, id.y) * (1.0 - smoothstep(0.2, 0.2 + soft.y, f.y));
-    float shop = step(id.y, 0.5) * step(0.35, hash21(vec2(floor(id.x / 2.0), seed * 47.0)));
+    float balcony = step(0.72, hash21(vec2(id.x, floor(seed * 91.0)))) * step(0.5, id.y) * (1.0 - smoothstep(0.2, 0.2 + soft.y, f.y)) * (1.0 - max(fresh, old));
+    float shop = step(id.y, 0.5) * step(fresh > 0.5 ? (vKind > 4.5 ? 0.14 : 2.0) : old > 0.5 ? (vKind > 7.5 ? 0.16 : 2.0) : 0.35, hash21(vec2(floor(id.x / 2.0), seed * 47.0)));
     vec3 view = vec3(0.35, 0.44, 0.5) + 0.16 * hash21(id + seed);
     vec3 glass = mix(view, uHorizon, 0.32) * (1.0 - uNight * 0.45);
+    if (fresh > 0.5) {
+      // İki renkli sıva: pencere araları, sütunlar ya da kat bandı; bazı binalar düzdür.
+      float tone = fract(seed * 23.0), plan = fract(seed * 11.0);
+      vec3 accent = tone < 0.25 ? vec3(0.7, 0.42, 0.32) : tone < 0.45 ? vec3(0.52, 0.45, 0.4) : tone < 0.65 ? vec3(0.55, 0.58, 0.6) : tone < 0.82 ? vec3(0.82, 0.66, 0.38) : vec3(0.52, 0.6, 0.5);
+      float trim = plan < 0.3 ? step(lo.x - 0.06, f.x) * step(f.x, hi.x + 0.06) * step(0.16, column) : plan < 0.52 ? step(0.72, column) : plan < 0.68 ? step(0.86, f.y) : 0.0;
+      base = mix(base, mix(base, accent, 0.72), trim * step(0.5, id.y) * (0.35 + 0.65 * detail));
+      // Yağmurun ve yılların izi
+      base *= 0.95 + 0.07 * vnoise(vec2(vUv.x * 0.9, vUv.y * 0.22) + seed * 40.0);
+    }
+    if (old > 0.5) {
+      float make = fract(seed * 13.0);
+      // Kesme taş, ahşap kaplama ya da dökülen sıva
+      if (make < 0.3) {
+        vec2 block = vec2(vUv.x / 0.82 + 0.5 * mod(floor(vUv.y / 0.38), 2.0), vUv.y / 0.38);
+        float joint = max(step(fract(block.x), 0.03), step(fract(block.y), 0.07));
+        base *= (0.9 + 0.17 * hash21(floor(block) + seed)) * (1.0 - 0.2 * joint * detail);
+      } else if (make < 0.52) {
+        base *= mix(1.0, 0.9 + 0.12 * smoothstep(0.0, 0.7, fract(vUv.y / 0.24)), 1.0 - smoothstep(0.1, 0.5, w.y * 12.0)) * (0.94 + 0.1 * hash21(vec2(floor(vUv.y / 0.24), seed)));
+      } else {
+        float worn = smoothstep(0.66, 0.74, vnoise(vec2(vUv.x * 0.55, vUv.y * 0.5) + seed * 60.0));
+        base = mix(base, vec3(0.62, 0.5, 0.42), worn * 0.45);
+      }
+      base *= 0.9 + 0.13 * vnoise(vec2(vUv.x * 1.1, vUv.y * 0.2) + seed * 40.0);
+      // Pencere üstü silme ve bazı evlerde panjur kanatları
+      float lintel = step(lo.x - 0.09, f.x) * step(f.x, hi.x + 0.09) * step(hi.y + 0.05, f.y) * step(f.y, hi.y + 0.1) * step(0.5, id.y);
+      base = mix(base, min(base * 1.22, vec3(0.95)), lintel * detail);
+      if (fract(seed * 29.0) < 0.38 && id.y > 0.5) {
+        float wing = step(lo.y, f.y) * step(f.y, hi.y) * max(step(lo.x - 0.2, f.x) * step(f.x, lo.x - 0.05), step(hi.x + 0.05, f.x) * step(f.x, hi.x + 0.2));
+        vec3 paint = fract(seed * 41.0) < 0.5 ? vec3(0.24, 0.36, 0.3) : vec3(0.42, 0.27, 0.19);
+        base = mix(base, paint * (0.82 + 0.24 * step(0.5, fract(f.y * 26.0))), wing * detail);
+      }
+    }
     base = mix(base, base * 0.86, band * 0.7 * detail);
-    base = mix(base, vec3(1.0), frame * 0.42 * detail * (1.0 - uNight * 0.8));
+    base = mix(base, vec3(1.0), frame * (0.42 + 0.43 * fresh) * detail * (1.0 - uNight * 0.8));
     base = mix(base, base * 0.8, balcony * 0.75 * detail);
     base = mix(base, mix(glass, vec3(0.62, 0.48, 0.38), shop * 0.35), window * detail);
     base = mix(base, base * 0.93, (1.0 - detail) * 0.7);
@@ -95,17 +143,24 @@ void main() {
     bright = window * on * detail + far;
 #ifdef DRIVE
     // Yakından bakınca her pencerenin içi ayrıdır: perde, loş köşe
-    float sash = (1.0 - smoothstep(0.012, 0.012 + soft.x, abs(f.x - 0.5))) + (1.0 - smoothstep(0.012, 0.012 + soft.y, abs(f.y - 0.66)));
+    float sash = (1.0 - smoothstep(0.012, 0.012 + soft.x, abs(f.x - 0.5))) + (1.0 - smoothstep(0.012, 0.012 + soft.y, abs(f.y - 0.66))) * (1.0 - fresh);
     float still = window * detail * (1.0 - smoothstep(0.03, 0.12, w.x)) * step(0.5, id.y);
     base = mix(base, base * (0.72 + 0.5 * smoothstep(0.25, 0.85, f.y + (f.x - 0.5) * 0.5)), still);
     base = mix(base, vec3(0.86, 0.85, 0.82), clamp(sash, 0.0, 1.0) * still);
+    if (fresh > 0.5) {
+      // Tül perde ve yarıya inmiş panjur
+      float tulle = step(0.3, hash21(id + seed * 7.0)) * smoothstep(0.05, 0.9, abs(f.x - 0.5) * 2.0 / (hi.x - lo.x) + 0.25 * hash21(id + 2.0));
+      base = mix(base, vec3(0.88, 0.87, 0.84) * (0.92 + 0.08 * sin(f.x * 90.0)), tulle * 0.62 * still * (1.0 - uNight * 0.6));
+      float blind = step(0.8, hash21(id + seed * 17.0)) * step(mix(0.4, 0.68, hash21(id + 4.0)), f.y);
+      base = mix(base, vec3(0.9, 0.9, 0.88) * (0.9 + 0.1 * step(0.5, fract(f.y * 42.0))), blind * still);
+    }
     // Pencere altında denizlik
     base = mix(base, base * 0.72, (1.0 - smoothstep(0.012, 0.03, abs(f.y - lo.y + 0.075))) * step(0.2, f.x) * step(f.x, 0.8) * step(0.5, id.y) * detail);
     float veil = vnoise(vec2(f.x * 5.0 + id.x * 7.0, f.y * 1.6 + id.y * 5.0));
     glow *= mix(1.0, 0.62 + 0.4 * veil - 0.16 * smoothstep(0.4, 0.8, f.y), detail);
     // Kaldırımdan bakınca: vitrin, tabela, tente; dükkân yoksa apartman kapısı
     float close = 1.0 - smoothstep(0.08, 0.3, w.x);
-    if (close > 0.0 && id.y < 0.5 && vUv.y < 3.45) {
+    if (close > 0.0 && id.y < 0.5 && vUv.y > 0.0 && vUv.y < 3.45) {
       float unit = floor(id.x / 2.0);
       vec2 q = vec2((vUv.x - unit * 6.0) / 6.0, vUv.y);
       vec2 aa = max(vec2(w.x * 0.5, w.y * 3.05), vec2(0.002, 0.01));
@@ -122,20 +177,41 @@ void main() {
         float stock = step(0.3, hash21(shelf + 21.0)) * step(q.y, 1.9) * step(0.2, fract(q.y / 0.42));
         vec3 inside = mix(vec3(0.15, 0.16, 0.17), goods, stock * 0.5 * (1.0 - smoothstep(0.02, 0.09, w.x)));
         float gleam = smoothstep(0.35, 0.5, fract(q.x * 0.9 + q.y * 0.32 + seed)) * smoothstep(0.75, 0.6, fract(q.x * 0.9 + q.y * 0.32 + seed));
+        float shut = 0.0;
+        if (max(fresh, old) > 0.5) {
+          // Adı bilinmeyen dükkân: soluk raflar, buzlu cam ya da inik kepenk
+          float trade = hash21(vec2(unit + 9.0, seed * 37.0));
+          inside = mix(vec3(0.42, 0.41, 0.39), goods * 0.5 + 0.28, stock * 0.4 * (1.0 - smoothstep(0.02, 0.09, w.x)));
+          inside = mix(inside, vec3(0.6, 0.63, 0.64) * (0.94 + 0.06 * step(0.5, fract(q.y * 8.0))), step(0.52, trade) * step(q.y, 1.7));
+          shut = step(0.8, trade);
+          inside = mix(inside, vec3(0.63, 0.65, 0.66) * (0.8 + 0.2 * smoothstep(0.0, 0.5, fract(q.y * 9.0))), shut);
+          bar *= 1.0 - shut; gleam *= 1.0 - shut; pane2 *= 1.0 - shut * 0.18;
+          tone = mix(tone, vec3(0.5, 0.5, 0.49), 0.35);
+        }
         front = mix(tone * 0.7, mix(inside, uHorizon, 0.16 + 0.16 * gleam) * (1.0 - bar * 0.5), pane2);
         float board = inner * smoothstep(2.62 - aa.y, 2.62 + aa.y, q.y) * (1.0 - smoothstep(3.36 - aa.y, 3.36 + aa.y, q.y));
         front = mix(front, tone, board);
         // Çizgili tente bazı dükkânlarda
         float cloth = step(0.62, hash21(vec2(unit, seed * 7.0))) * inner * step(2.2, q.y) * step(q.y, 2.62 - 0.03 * step(0.5, fract(q.x * 14.0)));
         front = mix(front, mix(tone, vec3(0.95), step(0.5, fract(q.x * 14.0))), cloth);
-        shine = max(board * 0.75, pane2 * 0.8) * step(hash21(vec2(unit, seed * 5.0)), 0.3 + uLit * 1.3);
+        shine = max(board * 0.75, pane2 * 0.8) * step(hash21(vec2(unit, seed * 5.0)), 0.3 + uLit * 1.3) * (1.0 - shut);
         glow = mix(vec3(0.98, 0.82, 0.56) * mix(0.92, 0.4 + goods.r * 0.7, stock * 0.6), tone * 1.15 + 0.1, board);
+        if (max(fresh, old) > 0.5) glow = mix(inside * vec3(1.5, 1.3, 1.0) * (0.75 + 0.35 * smoothstep(0.4, 2.4, q.y)), tone * 0.8, board);
       } else {
-        float entry = step(0.6, hash21(vec2(id.x, seed * 31.0)));
+        float entry = step(0.6 + 0.22 * fresh + 0.1 * old, hash21(vec2(id.x, seed * 31.0)));
         vec2 d = abs(vec2((f.x - 0.5) * 3.0, vUv.y - 1.15));
         float door = entry * (1.0 - smoothstep(0.62, 0.62 + aa.x * 6.0, d.x)) * (1.0 - smoothstep(1.15, 1.15 + aa.y, d.y));
         float leaf = entry * (1.0 - smoothstep(0.52, 0.52 + aa.x * 6.0, d.x)) * (1.0 - smoothstep(1.05, 1.05 + aa.y, d.y));
         front = mix(base, vec3(0.92, 0.9, 0.86), door);
+        if (fresh > 0.5) {
+          // Zemin kat: taş kaplama ve pencerede demir parmaklık
+          vec2 slab = vec2(vUv.x / 0.9 + 0.5 * floor(vUv.y / 0.45), vUv.y / 0.45);
+          float joint = max(step(fract(slab.x), 0.03), step(fract(slab.y), 0.06));
+          vec3 stone = mix(vec3(0.62, 0.57, 0.5), vec3(0.46, 0.45, 0.44), step(0.5, fract(seed * 31.0))) * (0.9 + 0.16 * hash21(floor(slab) + seed)) * (1.0 - 0.25 * joint);
+          front = mix(front, stone, step(vUv.y, 0.92) * (1.0 - door));
+          float grille = max(step(fract(f.x * 24.0), 0.12), step(fract(f.y * 7.0), 0.07)) * window * step(0.16, column);
+          front = mix(front, vec3(0.16, 0.17, 0.18), grille * (1.0 - door) * (1.0 - smoothstep(0.02, 0.06, w.x)));
+        }
         front = mix(front, mix(vec3(0.27, 0.2, 0.15), vec3(0.18, 0.27, 0.3), step(0.5, seed)) * (0.8 + 0.3 * step(1.4, vUv.y)), leaf);
         shine = bright * (1.0 - door);
       }
@@ -144,6 +220,42 @@ void main() {
       base = mix(base, front, close);
       bright = mix(bright, shine, close);
     }
+#endif
+#ifdef DRIVE
+  } else if (vKind > 8.5) {
+    // Cam kule: kat araları koyu bant, her paneli göğü biraz başka yansıtır
+    vec2 cell = vec2(vUv.x / 1.5, vUv.y / 3.05); vec2 id = floor(cell), f = fract(cell); vec2 w = fwidth(cell);
+    float detail = 1.0 - smoothstep(0.25, 0.8, max(w.x, w.y));
+    float mullion = max(step(f.x, 0.05), step(f.y, 0.035)) * detail;
+    float spandrel = step(f.y, 0.26);
+    vec3 v = normalize(uEye - vWorld); vec3 r = reflect(-v, n);
+    float tone = hash21(id + floor(seed * 71.0));
+    vec3 sky = mix(uHorizon, uZenith, clamp(r.z * 1.2 + 0.18 + (tone - 0.5) * 0.12 * detail, 0.0, 1.0));
+    sky = mix(sky, uHorizon * 0.62, smoothstep(0.0, 26.0, 22.0 - vWorld.z) * 0.7);
+    float graze = 0.38 + 0.5 * pow(1.0 - abs(dot(n, v)), 3.0);
+    vec3 panel = mix(vTint.rgb * (0.8 + 0.18 * tone), sky, graze);
+    base = mix(panel, vTint.rgb * 0.62, spandrel * 0.55 * mix(0.6, 1.0, detail));
+    base = mix(base, vec3(0.5, 0.53, 0.55), mullion * 0.6);
+    // Mesai geç biter: ışıklar kat kat yanar
+    float on = step(hash21(vec2(floor(id.x / 5.0), id.y) + seed * 19.0), 0.1 + uLit * 0.42);
+    glow = mix(vec3(1.0, 0.9, 0.72), vec3(0.82, 0.92, 1.0), step(0.6, hash21(vec2(id.y, seed)))) * (0.7 + 0.3 * tone);
+    bright = on * (1.0 - spandrel) * (1.0 - mullion) * mix(0.45, 0.85, detail);
+  } else if (vKind > 5.5 && vKind < 6.5) {
+    // Cami: kemerli yüksek pencereler, vitraylı
+    vec2 cell = vec2(vUv.x / 3.0, vUv.y / 6.4);
+    vec2 f = fract(cell); vec2 w = fwidth(cell);
+    float detail = 1.0 - smoothstep(0.2, 0.6, max(w.x, w.y));
+    vec2 at = vec2((f.x - 0.5) * 3.0, vUv.y - 3.6);
+    float arch = max(abs(at.x) - 0.62, at.y > 0.0 ? length(at) - 0.62 : -(at.y + 1.9));
+    float aa = max(fwidth(arch), 0.004);
+    float pane = (1.0 - smoothstep(-aa, aa, arch)) * detail;
+    float rim = (1.0 - smoothstep(0.13 - aa, 0.13 + aa, arch)) * detail - pane;
+    float lattice = max(step(fract(at.x * 3.2), 0.12), step(fract(at.y * 3.2), 0.12));
+    vec3 stain = mix(vec3(0.2, 0.36, 0.48), vec3(0.55, 0.32, 0.22), step(0.72, hash21(floor(at * 3.2))));
+    base = mix(base, vec3(0.72, 0.68, 0.6), rim * 0.8);
+    base = mix(base, mix(stain, vec3(0.8), lattice * 0.7), pane);
+    base *= 0.86 + 0.14 * smoothstep(0.0, 3.0, vWorld.z);
+    glow = vec3(1.0, 0.8, 0.46) * mix(0.75, 1.0, 1.0 - lattice); bright = pane * step(0.1, uLit);
 #endif
   } else if (vKind < 1.5) {
     // Kiremit: eğim boyunca ince sıralar

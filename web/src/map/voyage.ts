@@ -199,7 +199,6 @@ export class Voyage {
     this.off = () => {
       canvas.style.touchAction = "";
       handlers.forEach((h) => h.enable());
-      map.touchZoomRotate.disableRotation();
       canvas.removeEventListener("pointerdown", down);
       canvas.removeEventListener("wheel", wheel);
       removeEventListener("pointermove", move);
