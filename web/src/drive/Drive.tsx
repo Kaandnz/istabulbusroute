@@ -9,6 +9,7 @@ import { Icon } from "../components/ui";
 import { distance, searchNames } from "../format";
 import { getLang, t, useLang } from "../i18n";
 import { lineOf } from "../lines";
+import { settings, useSettings } from "../settings";
 import type { LatLon, LineInfo } from "../types";
 import { Ask, type Sketch } from "./Ask";
 import { type Act, Controls } from "./controls";
@@ -62,15 +63,23 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   const [from, setFrom] = useState(at);
   const [sketch, setSketch] = useState<Sketch | null | undefined>(undefined);
   const [note, setNote] = useState("");
+  /** "Neler görünsün?" açık mı. */
+  const [tidy, setTidy] = useState(false);
   const [touch] = useState(() => matchMedia("(pointer: coarse)").matches);
   const said = useRef("");
+  /** Yalnız şehir: kullanıcı isterse sürerken bütün göstergeler ve düğmeler gizlenir. */
+  const { bareDrive, driveCat } = useSettings();
+  const bare = bareDrive && stage === "driving" && !asking;
+  const wayBack = t(touch ? "Ekrana dokun, düğmeler gelsin" : "Tıkla ya da U'ya bas, düğmeler gelsin");
 
   const speak = (text: string, gong = false) => alive.get().sound && announce(text, getLang(), gong);
   const act = useRef<(what: Act) => void>(() => {});
   act.current = (what) => {
-    if (what === "leave") asking ? setAsking(false) : onClose();
+    if (what === "leave") asking ? setAsking(false) : bare ? settings.set({ bareDrive: false }) : onClose();
     else if (what === "start") stage === "choosing" && tab === "free" ? board() : asking && goal && setAsking(false);
     else if (stage !== "driving" || asking) return;
+    else if (what === "bare") settings.set({ bareDrive: !bareDrive });
+    else if (what === "cat") settings.set({ driveCat: !driveCat });
     else if (what === "horn") world.current?.horn();
     else if (what === "rescue") {
       if (!plan || DUTIES[plan.mode].ground === "road") world.current?.rescue();
@@ -159,6 +168,16 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     const timer = setTimeout(() => setNote(""), 2600);
     return () => clearTimeout(timer);
   }, [note]);
+  useEffect(() => {
+    if (world.current) world.current.withCat = driveCat;
+  }, [driveCat]);
+  // Gizleyen, geri getirmenin yolunu bir kez görür.
+  useEffect(() => {
+    if (!bare) return;
+    (document.activeElement as HTMLElement | null)?.blur();
+    setNote(wayBack);
+    return () => setNote((n) => (n === wayBack ? "" : n));
+  }, [bare]);
   // Sürerken ekran kararmasın.
   useEffect(() => {
     if (stage !== "driving" || !("wakeLock" in navigator)) return;
@@ -259,7 +278,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   };
 
   // Tuvali sürüklemek etrafa baktırır: ekranın kısa kenarının yarısı kadar kaydırma tam arkaya döndürür.
-  const drag = useRef<{ id: number; x: number; y: number; at: number; pace: number } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; at: number; pace: number; tap: { x: number; y: number; at: number } | null } | null>(null);
   const move = (e: Press) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
@@ -267,11 +286,14 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
     world.current?.look(turn, ((e.clientY - d.y) / innerHeight) * 1.5);
     const pace = d.pace + (turn / Math.max(0.004, (e.timeStamp - d.at) / 1000) - d.pace) * 0.35;
     Object.assign(d, { x: e.clientX, y: e.clientY, at: e.timeStamp, pace });
+    if (d.tap && Math.hypot(e.clientX - d.tap.x, e.clientY - d.tap.y) > 10) d.tap = null;
   };
   const drop = (e: Press) => {
     const d = drag.current;
     if (d?.id !== e.pointerId) return;
     drag.current = null;
+    // Sürüklemek etrafa baktırır; kısa bir dokunuş gizlenenleri geri getirir.
+    if (bare && e.type === "pointerup" && d.tap && e.timeStamp - d.tap.at < 400) return settings.set({ bareDrive: false });
     if (e.timeStamp - d.at < 70) world.current?.fling(d.pace);
   };
 
@@ -279,13 +301,14 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
   const ground = plan ? DUTIES[plan.mode].ground : "road";
   const near = driving && !asking && told?.near && !plan && t(told.near.name) !== goal?.name ? told.near : null;
   return (
-    <section className="drive" data-stage={stage} data-touch={touch || undefined} data-ground={ground} data-duty={plan ? true : undefined} data-asking={asking || undefined} aria-label={t("Araba sür")}>
+    <section className="drive" data-stage={stage} data-touch={touch || undefined} data-ground={ground} data-duty={plan ? true : undefined} data-asking={asking || undefined} data-bare={bare || undefined} aria-label={t("Araba sür")}>
       <div
         ref={view}
         className="drive-view"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, pace: 0 };
+          setTidy(false);
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, pace: 0, tap: { x: e.clientX, y: e.clientY, at: e.timeStamp } };
         }}
         onPointerMove={move}
         onPointerUp={drop}
@@ -401,6 +424,27 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
             <button type="button" onClick={() => alive.set({ sound: !sound })} aria-label={t(sound ? "Sesi kapat" : "Sesi aç")} title={t(sound ? "Sesi kapat" : "Sesi aç")}>
               <Icon name={sound ? "sound" : "mute"} />
             </button>
+            <button type="button" onClick={() => setTidy(!tidy)} aria-expanded={tidy} aria-label={t("Neler görünsün?")} title={t("Neler görünsün?")}>
+              <Icon name="bare" />
+            </button>
+            {tidy && (
+              <div className="drive-tidy" role="group" aria-label={t("Neler görünsün?")}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTidy(false);
+                    act.current("bare");
+                  }}
+                >
+                  {t("Ekranı temizle")}
+                  <small>{t("Yalnız şehir kalır")}</small>
+                </button>
+                <button type="button" role="switch" aria-checked={driveCat} onClick={() => act.current("cat")}>
+                  {t("Arabadaki kedi")}
+                  <i aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
 
           {near && (
@@ -412,7 +456,7 @@ export function Drive({ at, goal: asked, duty, index, onClose }: { at: LatLon; g
           {touch && !asking && controls.current && <Pads controls={controls.current} ground={ground} onHorn={() => act.current("horn")} />}
         </>
       )}
-      {note && (
+      {note && (!bare || note === wayBack) && (
         <p className="drive-note" role="status" key={note}>
           {note}
         </p>

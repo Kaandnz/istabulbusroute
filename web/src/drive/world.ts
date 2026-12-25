@@ -231,6 +231,8 @@ export class DriveWorld {
   private wheels: { node: Group; roll: Mesh; front: boolean }[] = [];
   private blob = new Mesh(new PlaneGeometry(1, 1), this.mat.blob);
   private cat: Mesh;
+  /** Arabanın üstündeki (içeriden bakınca yan koltuktaki) kedi görünsün mü; sokak kedileri etkilenmez. */
+  withCat = true;
   private pop: { mesh: Mesh; from: [number, number, number]; open: number } | null = null;
   private roll = 0;
   private dive = 0;
@@ -1683,7 +1685,8 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
         this.lens.set(this.eye.x + c * 20, this.eye.y + s * 20, 9.6 - this.lookPitch * 14);
       }
     } else {
-      this.body.visible = this.cat.visible = true;
+      this.body.visible = true;
+      this.cat.visible = this.withCat;
       const wide = this.view === "far";
       const train = rail ? (rail.spec.air ? 15 : Math.min(46, rail.total * 0.52 + 9)) : 0;
       const long = (train || spec.length * (this.boat ? 0.95 : spec.length > 9 ? 0.92 : 0.62) + 3.3 + motion.speed * 0.035) * (wide ? (train || this.boat ? 1.8 : 2.5) : 1) * (portrait ? 1.18 : 1);
@@ -1757,8 +1760,9 @@ this.sound?.update({ on: alive.get().sound && !document.hidden && !this.sunk, rp
       this.cat.scale.setScalar(inside ? 0.44 : 0.62);
     }
     if (!inside) return;
-    this.body.visible = this.cat.visible = true;
-    cockpit.update(dt, this.car, this.calm);
+    this.body.visible = true;
+    this.cat.visible = this.withCat;
+    cockpit.update(dt, this.car, this.calm, (paper, size) => this.chart(paper, size));
     this.frame.updateMatrixWorld(true);
   }
   private skyBack = (yaw: number, horizon: number, aspect: number) => {

@@ -46,6 +46,27 @@ export class Shell {
     return this;
   }
 
+  /** Kendi yumuşak normalleriyle hazır bir şekil: yuvarlak köşeli kutu, silindir, küre. */
+  solid(kind: number, color: string, shape: BufferGeometry): this {
+    const g = shape.index ? shape.toNonIndexed() : shape;
+    const [p, n] = [g.getAttribute("position").array, g.getAttribute("normal").array];
+    this.paint.set(color).convertLinearToSRGB();
+    for (let i = 0; i < p.length; i += 3) {
+      this.position.push(p[i], p[i + 1], p[i + 2]);
+      this.normal.push(n[i], n[i + 1], n[i + 2]);
+      this.color.push(this.paint.r, this.paint.g, this.paint.b);
+      this.kind.push(kind);
+    }
+    return this;
+  }
+  /** Başka bir kabuğu, kendi düzleminden buraya taşıyarak katar. */
+  join(other: Shell, place: Matrix4): this {
+    const g = other.done().applyMatrix4(place);
+    const [p, n, c, k] = ["position", "normal", "color", "aKind"].map((name) => g.getAttribute(name).array);
+    for (const [from, to] of [[p, this.position], [n, this.normal], [c, this.color], [k, this.kind]] as const) for (let i = 0; i < from.length; i++) to.push(from[i]);
+    return this;
+  }
+
   /** Kesitler arasına gerilen yumuşak yüzey. Her kesit aynı sayıda nokta taşır; soldan sağa, üstten. */
   loft(kind: number, color: string, rows: Vec[][], closed = false): this {
     const g = new BufferGeometry();

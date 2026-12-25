@@ -1047,6 +1047,71 @@
   visibility: hidden;
 }
 
+/* "Neler görünsün?": düğmelerin altında, dik telefonda solunda açılır. */
+.drive-tidy {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  width: 216px;
+  padding: 6px;
+  border-radius: 18px;
+  background: var(--glass);
+}
+.drive-tools .drive-tidy button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  width: auto;
+  height: auto;
+  min-height: 48px;
+  padding: 7px 12px;
+  border-radius: 13px;
+  background: none;
+  font: 600 16px var(--sans);
+  text-align: left;
+}
+.drive-tidy small {
+  flex-basis: 100%;
+  color: #c9d3d9;
+  font: 400 13px var(--sans);
+}
+.drive-tidy i {
+  width: 40px;
+  height: 24px;
+  border-radius: 12px;
+  background: #ffffff38;
+}
+.drive-tidy i::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 3px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 0.15s;
+}
+.drive-tidy [aria-checked="true"] i {
+  background: #ffc20e;
+}
+.drive-tidy [aria-checked="true"] i::before {
+  translate: 16px 0;
+}
+
+/* --- Yalnız şehir --- */
+.drive[data-bare] :is(.drive-exit, .drive-top, .drive-chart, .drive-speed, .drive-tools, .drive-near) {
+  visibility: hidden;
+}
+/* Direksiyon ve pedallar görünmez ama yerlerinde çalışır; yoksa telefonda sürülemez. */
+.drive[data-bare] :is(.drive-steer, .drive-pedals) {
+  opacity: 0;
+}
+.drive[data-bare] .drive-view:not(:active) {
+  cursor: none;
+}
+
 /* --- Dokunmatik --- */
 .drive-steer {
   position: absolute;
@@ -1171,6 +1236,11 @@
   }
   .drive-tools {
     flex-direction: column;
+  }
+  .drive-tidy {
+    top: auto;
+    right: calc(100% + 8px);
+    bottom: 0;
   }
   .drive[data-touch] .drive-chart {
     top: calc(var(--edge-t) + 112px);

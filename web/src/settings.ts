@@ -21,6 +21,10 @@ export interface Settings {
   prefer: Prefer;
   stepfree: boolean;
   card: Card;
+  /** Sürerken ekranda yalnız şehir kalsın: göstergeler ve düğmeler gizlenir. */
+  bareDrive: boolean;
+  /** Sürerken arabanın üstünde kedi otursun. */
+  driveCat: boolean;
 }
 
 const KEY = "tercihler";
@@ -33,6 +37,8 @@ const DEFAULTS: Settings = {
   prefer: "fast",
   stepfree: false,
   card: "full",
+  bareDrive: false,
+  driveCat: true,
 };
 
 function load(): Settings {

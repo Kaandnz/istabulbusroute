@@ -66,7 +66,7 @@ export function Chooser(props: {
             <span>{props.goal ? t("Yola çık") : t("Arabaya bin")}</span>
           </button>
           <p className="drive-help">
-            {props.touch ? t("Solda direksiyon, sağda gaz ve fren.") : t("Oklar ya da WASD: sür. Boşluk: el freni. B: arkana bak. C: kamera. H: korna. R: yola dön.")}
+            {props.touch ? t("Solda direksiyon, sağda gaz ve fren.") : t("Oklar ya da WASD: sür. Boşluk: el freni. B: arkana bak. C: kamera. H: korna. R: yola dön. U: ekranı temizle. K: kedi.")}
           </p>
           <details className="drive-credits">
             <summary>{t("Kaynaklar")}</summary>

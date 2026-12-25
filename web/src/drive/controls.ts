@@ -1,13 +1,13 @@
 /** Klavye, oyun kolu ve dokunmatik pedallar tek direksiyonda birleşir. */
 import type { Pedals } from "./physics";
 
-export type Act = "view" | "horn" | "rescue" | "leave" | "start";
+export type Act = "view" | "horn" | "rescue" | "bare" | "cat" | "leave" | "start";
 
 const KEYS: Record<string, keyof typeof HELD> = {
   KeyW: "gas", ArrowUp: "gas", KeyS: "brake", ArrowDown: "brake", KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", Space: "hand", KeyB: "behind",
 }; // prettier-ignore
 const HELD = { gas: false, brake: false, left: false, right: false, hand: false, behind: false };
-const ACTS: Record<string, Act> = { KeyC: "view", KeyH: "horn", KeyR: "rescue", Escape: "leave", Enter: "start" };
+const ACTS: Record<string, Act> = { KeyC: "view", KeyH: "horn", KeyR: "rescue", KeyU: "bare", KeyK: "cat", Escape: "leave", Enter: "start" };
 
 export class Controls {
   /** Ekrandaki pedallar ve direksiyon; `Drive.tsx` yazar. */
@@ -69,7 +69,7 @@ export class Controls {
     out.gas = Math.max(out.gas, pad.buttons[7]?.value ?? 0);
     out.brake = Math.max(out.brake, pad.buttons[6]?.value ?? 0);
     out.hand ||= !!pad.buttons[0]?.pressed;
-    for (const [i, act] of [[1, "horn"], [3, "view"], [2, "rescue"]] as const) {
+    for (const [i, act] of [[1, "horn"], [3, "view"], [2, "rescue"], [8, "bare"]] as const) {
       const now = !!pad.buttons[i]?.pressed;
       if (now && !this.buttons[i]) this.act(act);
       this.buttons[i] = now;

@@ -127,7 +127,7 @@ Alttaki çubuk gerçek otobüs tabelası gibidir; bir parçasına dokununca oray
 
 ### Mekân arama
 
-270 bin mekân kendi telefonunda aranır; Google ya da başka bir servis kullanılmaz. Liste ilk aramada bir kez iner (1 MB), sonrası internetsiz de çalışır.
+270 bin mekân kendi telefonunda aranır; Google ya da başka bir servis kullanılmaz. Liste ilk aramada bir kez iner (4 MB), sonrası internetsiz de çalışır.
 
 | Yazdığın | Bulduğu |
 |---|---|
